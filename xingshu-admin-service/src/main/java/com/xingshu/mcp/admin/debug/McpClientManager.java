@@ -5,7 +5,7 @@ import com.xingshu.mcp.admin.common.ErrorCode;
 import com.xingshu.mcp.admin.system.entity.GatewayInstance;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
-import io.modelcontextprotocol.client.transport.HttpClientSseClientTransport;
+import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,7 +18,7 @@ import java.util.function.Function;
 
 /**
  * 在线调试 MCP Client 管理（03 篇 §6）：
- * 每实例一个长连 SSE 客户端（{gateway}/sse）；失败按需重建（带去抖与重试）。
+ * 每实例一个 Streamable HTTP 客户端（{gateway}/mcp）；失败按需重建（带去抖与重试）。
  */
 @Slf4j
 @Component
@@ -84,8 +84,9 @@ public class McpClientManager implements DisposableBean {
         }
         holder.lastCreateAt = now;
         String baseUrl = normalize(instance.getBaseUrl());
-        HttpClientSseClientTransport transport = HttpClientSseClientTransport.builder(baseUrl)
-                .sseEndpoint("/sse")
+        // 网关 2.x 默认协议为 Streamable HTTP（MCP 2025-06-18），SSE 已废弃
+        HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport.builder(baseUrl)
+                .endpoint("/mcp")
                 .build();
         McpSyncClient client = McpClient.sync(transport)
                 .requestTimeout(Duration.ofMillis(callTimeoutMs))

@@ -57,11 +57,17 @@ xingshu:
   nacos:
     # 主服务地址（登录 + nacos-client gRPC），集群逗号分隔
     console-base-url: ${NACOS_SERVER_ADDR:http://localhost:8848}
-    context-path: /            # 主服务 contextPath，Nacos 3 默认 /nacos
-    # v3 控制台 API 地址（Nacos 3 分离部署时控制台为独立端口）；留空则回退为「主节点 + contextPath」
+    # 主服务 contextPath：Nacos 默认 /nacos，配置成 / 会导致登录与 Console API 全部 404
+    context-path: ${NACOS_CONTEXT_PATH:/nacos}
+    # v3 控制台 API 地址（Nacos 3 分离部署时控制台为独立端口，如 http://host:8080）；
+    # 留空时按「主节点主机 + console-api-port」自动推导，并把「主节点 + contextPath」作为最后回退
     console-api-url: ${NACOS_CONSOLE_API_URL:}
+    # 分离部署的控制台端口（Nacos 3 默认 8080），仅在 console-api-url 为空时用于推导
+    console-api-port: ${NACOS_CONSOLE_API_PORT:8080}
     username: ${NACOS_USER:nacos}
     password: ${NACOS_PASSWORD:nacos}
+    # Nacos 未开启鉴权（nacos.core.auth.enabled=false）时置 false：跳过登录、请求不带 Authorization
+    auth-enabled: ${NACOS_AUTH_ENABLED:true}
     namespace: public
     connect-timeout-ms: 3000
     read-timeout-ms: 10000
