@@ -1,6 +1,6 @@
 # mcp-gateway-admin-service
 
-MCP 网关管理平台后端服务。封装 **Nacos 3 MCP Registry**、**YApi 协议导入**、**在线调试**与**实时监控**四大能力，
+MCP 网关管理平台后端服务。封装 **Nacos 3 MCP Registry**、**接口导入（YApi / OpenAPI）**、**在线调试**与**实时监控**四大能力，
 通过统一 REST 契约向 `mcp-gateway-admin-web` 前端提供数据。
 
 > 设计依据：`docs/tech/03-管理后端设计.md`、`docs/tech/01-总体架构设计.md`
@@ -30,7 +30,7 @@ src/main/java/com/xingshu/mcp/admin/
 ├── spi/          外部依赖扩展点：McpRegistry / ServiceListStore / ApiDocSource
 ├── audit/        @Audited 注解 + AOP 切面 + 审计查询服务
 ├── nacos/        Nacos 3 控制台 API 封装（McpRegistry 实现）、服务清单发布（ServiceListStore 实现）
-├── yapi/         YApi 四端点管线（ApiDocSource 实现）、映射转换、草稿导入/发布
+├── yapi/         接口导入管线：来源配置（YApi / OpenAPI）、映射转换、草稿导入/发布
 ├── service/      MCP 服务/工具管理、模版子集校验
 ├── debug/        在线调试代理（MCP SSE 长连）
 ├── monitor/      网关实例指标聚合（10s 轮询 + 环形快照）
@@ -66,15 +66,18 @@ src/main/resources/  application.yml、application-test.yml
 | --- | --- | --- | --- |
 | MCP 注册中心 | `spi/McpRegistry` | `nacos/NacosMcpAdminClient` | `NACOS_SERVER_ADDR` |
 | 网关服务清单 | `spi/ServiceListStore` | `nacos/ServiceListPublisher` | `NACOS_SERVER_ADDR` + `service-list.*` |
-| API 文档源 | `spi/ApiDocSource` | `yapi/YapiClient` | `YAPI_BASE_URL` |
+| API 文档源 | `spi/ApiDocSource` | `yapi/YapiClient`、`yapi/OpenApiDocClient` | 界面配置（「接口导入」页） |
 
 - 业务层（`McpServiceService`、`YapiImportService`、`YapiBrowseService` 等）只依赖接口，
   不再直接引用 Nacos / YApi 实现类。
 - 未配置时返回可读错误（`2020` 注册中心未配置 / `3010` 文档源未配置），而不是底层连接异常。
-- `GET /api/v1/capabilities` 返回各实现的 `{id, available, reason}`，前端据此隐藏入口
-  （YApi 菜单在 `apiDoc` 不可用时自动隐藏）。
-- 新增实现：实现对应接口并标注 `@Component`，同时停用默认实现即可
-  （例如用 Swagger/Apifox 替换 YApi，或用自研元数据中心替换 Nacos）。
+- **接口来源改由界面维护**：`YapiProjectService` 不再读部署方全局地址，
+  YApi 站点 / OpenAPI 文档地址 / 鉴权值都随每条来源配置走，由 `ApiDocSourceRegistry`
+  按 `sourceType` 分发到 `YapiClient` 或 `OpenApiDocClient`。
+- `GET /api/v1/capabilities` 返回各实现的 `{id, available, reason}`；
+  `apiDoc` 恒为可用并附带 `types`（`YAPI` / `OPENAPI`）。
+- 新增来源：实现 `ApiDocSource` 并标注 `@Component`，声明 `sourceType()` 即可
+  （如接入 Apifox 私有 API、Postman 集合），浏览与导入逻辑无需改动。
 
 ---
 
@@ -95,9 +98,8 @@ src/main/resources/  application.yml、application-test.yml
 | `JWT_SECRET` | 是（生产） | HS256 密钥，**≥32 字节强随机** | dev 占位值 |
 | `NACOS_SERVER_ADDR` | 否 | Nacos 控制台地址（`xingshu.nacos.console-base-url`），留空即视为未配置 | `http://localhost:8848` |
 | `NACOS_USER` / `NACOS_PASSWORD` | 是 | Nacos 控制台账号 | `nacos` / `nacos` |
-| `YAPI_BASE_URL` | 否 | YApi 服务地址（`xingshu.yapi.base-url`），留空则隐藏 YApi 相关入口 | 空 |
 | `GATEWAY_INTERNAL_TOKEN` | 是 | 访问网关 `/internal/**` 的令牌 | `dev-internal-token` |
-| `YAPI_AES_KEY` | 是 | YApi token 的 AES-256 加密口令 | dev 占位值 |
+| `YAPI_AES_KEY` | 是 | 接口来源凭证（YApi token / OpenAPI 鉴权值）的 AES-256 加密口令 | dev 占位值 |
 
 Nacos contextPath、namespace 及服务清单 dataId/group 在 `application.yml` 中配置，可按环境覆盖。
 
@@ -173,8 +175,8 @@ GET http://localhost:8081/api/v1/health
 | 发布 | `POST /api/v1/mcp-services/{name}/publish`、`/online`、`/offline` | developer+ |
 | 工具 | `GET /api/v1/mcp-services/{name}/tools`、`POST/PUT/DELETE .../tools/{tool}`、`POST .../toggle` | 读:登录 / 写:developer+ |
 | 模版校验 | `POST /api/v1/templates/validate` | developer+ |
-| YApi | `GET/POST/PUT/DELETE /api/v1/yapi/projects` | admin |
-| YApi | `GET /api/v1/yapi/cats`、`/interfaces`、`/import`、`/drafts` 系列 | developer+ |
+| 接口导入 | `GET/POST/PUT/DELETE /api/v1/yapi/projects`、`POST /api/v1/yapi/projects/test`、`GET /api/v1/yapi/source-types` | 读:登录 / 写:admin 或创建人 |
+| 接口导入 | `GET /api/v1/yapi/cats`、`/interfaces`、`/import`、`/drafts` 系列 | developer+ |
 | 调试 | `GET /api/v1/debug/{instanceId}/tools`、`POST /api/v1/debug/{instanceId}/call` | developer+ |
 | 监控 | `GET /api/v1/monitor/overview`、`/services/{name}`、`/instances` | 登录 |
 | 用户 | `GET /api/v1/users`、`POST /api/v1/users`、`POST /api/v1/users/{id}/password`、`PUT /api/v1/users/{id}/roles` | admin |

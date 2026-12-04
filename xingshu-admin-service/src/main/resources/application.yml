@@ -84,12 +84,10 @@ xingshu:
   # MyBatis-Plus 数据库类型（DbType 枚举名，如 MYSQL / POSTGRE_SQL / H2）
   db:
     type: ${DB_TYPE:MYSQL}
-  # YApi 集成
+  # 接口导入：来源地址与凭证在管理端「接口导入」页配置（YApi / OpenAPI）
   yapi:
-    # token AES-256 密钥（任意字符串，内部 SHA-256 派生 32 字节密钥）
+    # 凭证 AES-256 密钥（任意字符串，内部 SHA-256 派生 32 字节密钥）
     aes-key: ${YAPI_AES_KEY:dev-only-insecure-yapi-aes-key}
-    # YApi 服务地址（部署方配置，前端不再填写）
-    base-url: ${YAPI_BASE_URL:}
   # 在线调试
   debug:
     call-timeout-ms: 35000     # 大于网关 30s 硬编码上限

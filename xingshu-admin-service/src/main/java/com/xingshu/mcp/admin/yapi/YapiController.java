@@ -34,6 +34,7 @@ public class YapiController {
     private final YapiProjectService projectService;
     private final YapiImportService importService;
     private final YapiBrowseService browseService;
+    private final ApiDocSourceRegistry registry;
 
     // ------------------------------------------------------------------
     // 项目配置
@@ -41,20 +42,39 @@ public class YapiController {
 
     @GetMapping("/projects")
     public Result<List<YapiProject>> listProjects() {
-        return Result.ok(projectService.listAll());
+        List<YapiProject> projects = projectService.listAll();
+        for (YapiProject p : projects) {
+            boolean configured = p.getTokenCipher() != null && !p.getTokenCipher().isBlank();
+            p.setTokenMask(configured ? "已配置" : "未配置");
+        }
+        return Result.ok(projects);
+    }
+
+    /** 支持的来源类型（前端下拉数据源，含实现自述）。 */
+    @GetMapping("/source-types")
+    public Result<List<String>> sourceTypes() {
+        return Result.ok(registry.supportedTypes());
     }
 
     @PostMapping("/projects")
     @PreAuthorize("hasAnyRole('ADMIN','DEVELOPER')")
     public Result<YapiProject> createProject(@Valid @RequestBody ProjectRequest request) {
-        return Result.ok(projectService.create(request.getName(), request.getToken()));
+        return Result.ok(projectService.create(request.toCommand()));
+    }
+
+    /** 连通性测试：只拉取来源信息，不落库（用于表单「测试连接」）。 */
+    @PostMapping("/projects/test")
+    @PreAuthorize("hasAnyRole('ADMIN','DEVELOPER')")
+    public Result<Map<String, Object>> testProject(@Valid @RequestBody ProjectRequest request) {
+        String probe = projectService.test(request.toCommand(), request.getId());
+        return Result.ok(Map.of("ok", true, "source", probe));
     }
 
     /* 改/删：入口放开到研发，服务层再校验「管理员或创建人」 */
     @PutMapping("/projects/{id}")
     @PreAuthorize("hasAnyRole('ADMIN','DEVELOPER')")
     public Result<YapiProject> updateProject(@PathVariable Long id, @Valid @RequestBody ProjectRequest request) {
-        return Result.ok(projectService.update(id, request.getName(), request.getToken()));
+        return Result.ok(projectService.update(id, request.toCommand()));
     }
 
     @DeleteMapping("/projects/{id}")
@@ -120,10 +140,27 @@ public class YapiController {
 
     @Data
     public static class ProjectRequest {
+        /** 编辑时的目标 ID（仅连通性测试用，复用已存凭证） */
+        private Long id;
         /** 创建必填；更新留空表示不修改 */
         private String name;
-        /** 创建必填；更新时留空表示不更换 token。baseUrl 固定、projectId 由 token 反查，均不再入参 */
+        /** YAPI / OPENAPI，缺省按 YAPI（兼容存量） */
+        private String sourceType;
+        /** 服务地址：YApi 站点或目标服务根地址 */
+        private String baseUrl;
+        /** OpenAPI 文档地址（sourceType=OPENAPI 必填） */
+        private String specUrl;
+        /** 鉴权头名称，如 Authorization / X-API-Key */
+        private String authHeader;
+        /** 凭证明文：YApi token 或 OpenAPI 鉴权值；更新时留空表示不更换 */
+        private String credential;
+        /** 兼容旧调用的 token 字段 */
         private String token;
+
+        YapiProjectService.ProjectCommand toCommand() {
+            String plain = (credential != null && !credential.isBlank()) ? credential : token;
+            return new YapiProjectService.ProjectCommand(name, sourceType, baseUrl, specUrl, authHeader, plain);
+        }
     }
 
     @Data

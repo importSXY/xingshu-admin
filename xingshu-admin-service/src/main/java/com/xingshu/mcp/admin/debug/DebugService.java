@@ -55,6 +55,7 @@ public class DebugService {
 
         CallToolResult dto = new CallToolResult();
         dto.setContent(convertContent(result));
+        dto.setStructuredContent(result.structuredContent());
         dto.setIsError(result.isError());
         dto.setLatencyMs(latencyMs);
         log.info("调试调用完成: instance={}, tool={}, isError={}, latencyMs={}",
@@ -76,10 +77,20 @@ public class DebugService {
     private ToolInfo toToolInfo(McpSchema.Tool tool) {
         ToolInfo info = new ToolInfo();
         info.setName(tool.name());
+        info.setTitle(tool.title());
         info.setDescription(tool.description());
-        info.setInputSchema(objectMapper.convertValue(tool.inputSchema(),
-                objectMapper.getTypeFactory().constructMapType(Map.class, String.class, Object.class)));
+        info.setInputSchema(toMap(tool.inputSchema()));
+        info.setOutputSchema(toMap(tool.outputSchema()));
+        info.setAnnotations(toMap(tool.annotations()));
         return info;
+    }
+
+    private Map<String, Object> toMap(Object value) {
+        if (value == null) {
+            return null;
+        }
+        return objectMapper.convertValue(value,
+                objectMapper.getTypeFactory().constructMapType(Map.class, String.class, Object.class));
     }
 
     private List<Object> convertContent(McpSchema.CallToolResult result) {
