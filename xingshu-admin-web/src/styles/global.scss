@@ -1,0 +1,237 @@
+/**
+ * 全局基础样式 + 动效工具类（§4.2 字体 / §4.7 动效 / §4.9 无障碍）
+ */
+
+/* ===== 字体（Geist / Geist Mono，SIL OFL 协议，自托管 variable woff2，100-900 全字重） ===== */
+@font-face {
+  font-family: 'Geist';
+  src: url('@/assets/fonts/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('@/assets/fonts/GeistMono-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 1.65;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'tnum'; /* 数字等宽，表格纵向对齐 */
+  /* 明暗主题切换平滑过渡（仅顶层，成本可控） */
+  transition:
+    background-color var(--duration-base) var(--ease-out-expo),
+    color var(--duration-base) var(--ease-out-expo);
+}
+
+code,
+pre,
+.mono {
+  font-family: var(--font-mono);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+  transition: color var(--duration-hover) var(--ease-out-expo);
+}
+a:hover {
+  color: var(--accent-hover);
+}
+
+/* ===== 全局 focus-visible 2px accent 环（§4.9） ===== */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+/* ===== 页面切换 fade + translateY(4px)（§4.7） ===== */
+.page-fade-enter-active,
+.page-fade-leave-active {
+  transition:
+    opacity var(--duration-page) var(--ease-out-expo),
+    transform var(--duration-page) var(--ease-out-expo);
+}
+.page-fade-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+.page-fade-leave-to {
+  opacity: 0;
+}
+
+/* 通用淡入 */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity var(--duration-overlay) var(--ease-out-expo);
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* 列表项初次进入 stagger（配合 inline style --stagger-index，上限 8 项 × 30ms）
+ * 用 backwards 填充：延迟期套用 0% 关键帧，结束后还原为元素自身样式（不锁 transform，hover 抬升才能生效） */
+.stagger-item {
+  animation: stagger-in var(--duration-page) var(--ease-out-expo) backwards;
+  animation-delay: calc(min(var(--stagger-index, 0), 8) * 30ms);
+}
+@keyframes stagger-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 生效中旋转动画（§4.5） */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+/* ===== prefers-reduced-motion：全部降级为透明度过渡（§4.7） ===== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
+  .stagger-item {
+    opacity: 1;
+    animation: none;
+  }
+}
+
+/* ===== 页面三段式骨架（§4.4） ===== */
+.page {
+  padding: var(--space-8);
+  max-width: calc(var(--content-max-width) + var(--space-8) * 2);
+  margin: 0 auto;
+}
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+.page-title {
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+.page-desc {
+  margin: var(--space-2) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.page-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--border-default);
+  margin-bottom: var(--space-4);
+}
+
+/* 列表页：页头+筛选吸顶，页面正常滚动时常驻顶部（负 margin + 内边距补回，遮住穿行内容） */
+.sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin: calc(-1 * var(--space-8)) 0 0;
+  padding: var(--space-8) 0 var(--space-4);
+  background: var(--bg-canvas);
+}
+.sticky-head .page-filter {
+  margin-bottom: 0; /* 间隙改由容器内边距承担，避免透明缝漏出滚动内容 */
+}
+
+/* ===== 通用辅助 ===== */
+.text-secondary {
+  color: var(--text-secondary);
+}
+.text-tertiary {
+  color: var(--text-tertiary);
+}
+.text-danger {
+  color: var(--danger);
+}
+.text-success {
+  color: var(--success);
+}
+.text-warning {
+  color: var(--warning);
+}
+.empty-value {
+  color: var(--text-tertiary);
+}
+
+/* ===== 表单辅助（原各页重复定义，统一下沉） ===== */
+.form-tip {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  line-height: 1.6;
+}
+.mono-input input {
+  font-family: var(--font-mono);
+}
+/* 向导页底部操作条 */
+.step-footer {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-top: var(--space-8);
+}
+
+/* 滚动条：克制 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+  border-radius: var(--radius-pill);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-tertiary);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

@@ -1,0 +1,37 @@
+# Build output
+target/
+build/
+dist/
+*.class
+*.jar
+*.war
+*.log
+
+# Node
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+.apt_generated
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment / secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.p12
+mcp-gateway.code-workspace

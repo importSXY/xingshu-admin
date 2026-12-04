@@ -1,0 +1,13 @@
+MCP Gateway Console (mcp-gateway-admin)
+Copyright 2026 The Xingshu MCP Gateway Authors
+
+This product is licensed under the Apache License, Version 2.0.
+
+Third-party components:
+
+  Spring Boot / Spring Security / MyBatis-Plus / Apache ECharts  Apache License 2.0
+  Alibaba Nacos Client                                          Apache License 2.0
+  Vue.js / Vue Router / Pinia / Element Plus / Monaco / Vite     MIT License
+  Project Lombok                                                 MIT License
+
+See each project's license for details.

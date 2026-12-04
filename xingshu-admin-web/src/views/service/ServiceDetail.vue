@@ -1,0 +1,382 @@
+<script setup lang="ts">
+/**
+ * 服务详情（§3.1）：注册信息 / 版本列表 / 工具清单
+ * 工具清单从 toolSpec.tools[] + toolSpec.toolsMeta[name] 解析
+ */
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus, Refresh } from '@element-plus/icons-vue'
+import { serviceApi } from '@/api/service'
+import { debugApi } from '@/api/debug'
+import { monitorApi } from '@/api/monitor'
+import PageHeader from '@/components/PageHeader.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import { display, nextVersion, timeText, versionText } from '@/utils/format'
+import { confirmByName, showOpResult } from '@/composables/operation'
+import type { DebugTool, McpServiceDetail } from '@/types'
+
+const route = useRoute()
+const router = useRouter()
+const name = computed(() => String(route.params.name ?? ''))
+
+const loading = ref(true)
+const detail = ref<McpServiceDetail | null>(null)
+const activeTab = ref('info')
+const loadError = ref('')
+
+async function load() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    detail.value = await serviceApi.detail(name.value)
+  } catch {
+    loadError.value = '读取服务详情失败（来源：Nacos）'
+    detail.value = null
+  } finally {
+    loading.value = false
+  }
+}
+/* ================= 生效检测（发布/上下线后轮询网关运行时，替代盲等） ================= */
+
+type TrackState = 'idle' | 'polling' | 'done' | 'timeout'
+const trackState = ref<TrackState>('idle')
+const trackLabel = ref('')
+const trackAttempt = ref(0)
+const TRACK_MAX = 15 // 15 × 4s ≈ 60s，与网关 watcher 同步周期对齐
+let trackTimer: number | undefined
+
+function stopTrack() {
+  if (trackTimer !== undefined) {
+    window.clearTimeout(trackTimer)
+    trackTimer = undefined
+  }
+}
+
+/** 通用轮询：checker 返回 true=已生效 / false=未生效 / null=本轮无法判定（继续等） */
+function startTrack(label: string, checker: () => Promise<boolean | null>) {
+  stopTrack()
+  trackLabel.value = label
+  trackState.value = 'polling'
+  trackAttempt.value = 0
+  const tick = async () => {
+    trackAttempt.value += 1
+    if ((await checker()) === true) {
+      trackState.value = 'done'
+      ElMessage.success(`${label}已在全部在线网关实例生效`)
+      load()
+      return
+    }
+    if (trackAttempt.value >= TRACK_MAX) {
+      trackState.value = 'timeout'
+      return
+    }
+    trackTimer = window.setTimeout(tick, 4000)
+  }
+  trackTimer = window.setTimeout(tick, 4000)
+}
+
+/** 服务级：以各在线实例 serviceList 是否包含本服务为准 */
+async function checkServiceEffect(expected: 'online' | 'offline'): Promise<boolean | null> {
+  try {
+    const list = await monitorApi.instances()
+    const online = (list ?? []).filter((i) => i.status === 'ONLINE')
+    if (!online.length) return null
+    const hit = online.filter((i) => i.serviceList?.includes(name.value)).length
+    return expected === 'online' ? hit === online.length : hit === 0
+  } catch {
+    return null
+  }
+}
+
+/** 工具级：以各在线实例运行时 tools/list 是否出现 {service}_tools_{tool} 为准 */
+async function checkToolEffect(tool: string): Promise<boolean | null> {
+  const runtimeName = `${name.value}_tools_${tool}`
+  try {
+    const list = await monitorApi.instances()
+    const online = (list ?? []).filter((i) => i.status === 'ONLINE')
+    if (!online.length) return null
+    const results = await Promise.all(
+      online.map(async (i) => {
+        try {
+          const data = await debugApi.tools(i.id)
+          const arr = Array.isArray(data) ? data : ((data as { tools?: DebugTool[] }).tools ?? [])
+          return arr.some((t) => t.name === runtimeName)
+        } catch {
+          return null // 单实例拉取失败 → 本轮无法判定
+        }
+      })
+    )
+    if (results.some((r) => r === null)) return null
+    return results.every(Boolean)
+  } catch {
+    return null
+  }
+}
+
+function startServiceTrack(expected: 'online' | 'offline') {
+  startTrack(expected === 'online' ? '服务上线' : '服务下线', () => checkServiceEffect(expected))
+}
+
+function startToolTrack(tool: string) {
+  startTrack(`工具 ${tool}`, () => checkToolEffect(tool))
+}
+
+onBeforeUnmount(stopTrack)
+
+onMounted(async () => {
+  await load()
+  // 从工具编辑器「发布」跳转而来：自动开始工具级生效检测
+  const t = route.query.trackTool
+  if (typeof t === 'string' && t) startToolTrack(t)
+})
+
+const isOnline = computed(() => detail.value?.status === 'online')
+
+/** 当前版本号：兼容字符串 / Nacos 版本对象两种返回形态 */
+const currentVersion = computed(() => versionText(detail.value?.versionDetail))
+
+/** 版本列表行：优先取带发布时间的明细，缺失时退化为纯版本号 */
+const versionRows = computed(() => {
+  const details = detail.value?.allVersionDetails
+  if (details?.length) return details
+  return (detail.value?.allVersions ?? []).map((v) => ({ version: v }))
+})
+
+/** 工具清单：合并 toolSpec.tools 与 toolsMeta */
+const tools = computed(() => {
+  const spec = detail.value?.toolSpec
+  if (!spec?.tools) return []
+  return spec.tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    enabled: spec.toolsMeta?.[t.name]?.enabled !== false
+  }))
+})
+
+/** 后端传输协议：优先取 endpoint data.transportProtocol，退化为 protocol 字段 */
+const endpointTransport = computed(() => {
+  const tp = detail.value?.endpointSpec?.data?.transportProtocol
+  if (tp) return tp
+  const p = detail.value?.protocol
+  return p === 'http' || p === 'https' ? p : ''
+})
+
+async function onToggleOnline() {
+  if (!detail.value) return
+  const wasOnline = isOnline.value
+  try {
+    if (wasOnline) {
+      await confirmByName({
+        name: name.value,
+        tip: `下线后 Agent 不再可见该服务，进行中的调用不受影响。请输入服务名 ${name.value} 确认。`,
+        title: '确认下线',
+        confirmText: '下线服务'
+      })
+      const r = await serviceApi.offline(name.value)
+      showOpResult(r, '已提交下线')
+    } else {
+      await ElMessageBox.confirm('上线后 Agent 将可见该服务。', '确认上线', {
+        confirmButtonText: '上线服务',
+        cancelButtonText: '取消'
+      })
+      const r = await serviceApi.online(name.value)
+      showOpResult(r, '已提交上线')
+    }
+    // 生效检测替代盲等：轮询各在线实例的服务清单直到一致或超时
+    startServiceTrack(wasOnline ? 'offline' : 'online')
+  } catch {
+    /* 取消 */
+  }
+}
+
+async function onPublish() {
+  if (!detail.value) return
+  try {
+    // 与列表页同一规则：只填数字与点，Nacos 自动加 v 前缀
+    const { value } = await ElMessageBox.prompt(
+      `发布将写入 Nacos 新版本（当前 ${currentVersion.value}）。请输入新版本号，只填数字与点（如 1.0.1），Nacos 会自动加 v 前缀。`,
+      '发布新版本',
+      {
+        confirmButtonText: '发布新版本',
+        cancelButtonText: '取消',
+        inputValue: nextVersion(currentVersion.value),
+        inputPattern: /^\d+\.\d+\.\d+$/,
+        inputErrorMessage: '版本号格式如 1.0.1（只填数字与点，无需 v 前缀）'
+      }
+    )
+    await serviceApi.publish(name.value, value)
+    ElMessage.success('已发布，正在等待网关生效…')
+    setTimeout(load, 3000)
+  } catch {
+    /* 取消 */
+  }
+}
+
+function goTool(row: { name: string }) {
+  router.push(`/service/${encodeURIComponent(name.value)}/tool/${encodeURIComponent(row.name)}`)
+}
+</script>
+
+<template>
+  <div class="page" v-loading="loading">
+    <template v-if="detail">
+      <PageHeader :title="detail.name" :desc="display(detail.description)">
+        <template #actions>
+          <el-button :icon="Refresh" @click="load">刷新</el-button>
+          <el-button v-perm="'developer'" @click="router.push(`/service/${encodeURIComponent(name)}/edit`)">编辑</el-button>
+          <el-button v-perm="'developer'" @click="onPublish">发布新版本</el-button>
+          <el-button
+            v-perm="'developer'"
+            :class="{ 'btn-danger-calm': isOnline }"
+            :type="isOnline ? 'default' : 'primary'"
+            @click="onToggleOnline"
+          >
+            {{ isOnline ? '下线服务' : '上线服务' }}
+          </el-button>
+        </template>
+      </PageHeader>
+
+      <!-- 生效状态 -->
+      <div class="effective-bar" :class="{ online: isOnline }">
+        <StatusBadge v-if="trackState === 'polling'" status="taking-effect" />
+        <StatusBadge v-else :status="isOnline ? 'effective' : 'offline'" />
+        <span v-if="trackState === 'polling'" class="text-secondary" style="font-size: var(--text-sm)">
+          正在检测「{{ trackLabel }}」在各网关实例的生效情况…（{{ trackAttempt }}/{{ TRACK_MAX }}）
+        </span>
+        <template v-else-if="trackState === 'timeout'">
+          <span class="text-warning" style="font-size: var(--text-sm)">
+            「{{ trackLabel }}」等待生效超时：部分网关实例尚未同步，请到网关实例页查看「最近错误」
+          </span>
+          <el-button size="small" @click="router.push('/system/instance')">查看网关实例</el-button>
+          <el-button size="small" text @click="load">刷新</el-button>
+        </template>
+        <span v-else-if="detail.status" class="text-tertiary" style="font-size: var(--text-sm)">
+          {{ isOnline ? '服务已上线，Agent 可见' : '服务已注册，未上线' }}
+        </span>
+      </div>
+
+      <el-tabs v-model="activeTab">
+        <!-- 注册信息 -->
+        <el-tab-pane label="注册信息" name="info">
+          <el-descriptions :column="2" border>
+            <el-descriptions-item label="服务名"><span class="mono">{{ detail.name }}</span></el-descriptions-item>
+            <el-descriptions-item label="协议类型"><span class="mono">{{ display(detail.frontProtocol) }}</span></el-descriptions-item>
+            <el-descriptions-item label="当前版本"><span class="mono">{{ currentVersion }}</span></el-descriptions-item>
+            <el-descriptions-item label="工具数">{{ display(tools.length) }}</el-descriptions-item>
+            <el-descriptions-item label="负责人">{{ display(detail.binding?.owner) }}</el-descriptions-item>
+            <el-descriptions-item label="状态">
+              <span :class="isOnline ? 'text-success' : 'text-tertiary'">{{ isOnline ? '● 在线' : '○ 未上线' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="端点" :span="2">
+              <template v-if="detail.endpointSpec">
+                <span class="mono" v-if="detail.endpointSpec.type === 'REF'">
+                  REF · {{ detail.endpointSpec.data?.namespaceId || 'public' }} / {{ detail.endpointSpec.data?.groupName }} / {{ detail.endpointSpec.data?.serviceName }}
+                </span>
+                <span v-else class="mono">
+                  DIRECT · {{ detail.endpointSpec.data?.address }}:{{ detail.endpointSpec.data?.port }}
+                  <StatusBadge status="direct" style="margin-left: var(--space-2)" />
+                </span>
+                <span v-if="endpointTransport" class="text-tertiary" style="margin-left: var(--space-2)">
+                  传输协议 {{ endpointTransport.toUpperCase() }} · 导出路径 {{ detail.remoteServerConfig?.exportPath || '/mcp' }}
+                </span>
+              </template>
+              <span v-else class="empty-value">--</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="业务说明" :span="2">{{ display(detail.binding?.bizDesc) }}</el-descriptions-item>
+          </el-descriptions>
+        </el-tab-pane>
+
+        <!-- 版本列表 -->
+        <el-tab-pane label="版本列表" name="versions">
+          <el-table :data="versionRows" size="default">
+            <el-table-column label="版本号">
+              <template #default="{ row }">
+                <span class="mono">{{ row.version }}</span>
+                <el-tag v-if="row.isLatest" size="small" type="success" effect="plain" class="latest-tag">最新</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="发布时间" width="200">
+              <template #default="{ row }">{{ display(row.releaseDate) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="160">
+              <template #default="{ row }">
+                <StatusBadge v-if="row.version === currentVersion" status="published" :version="row.version" />
+                <StatusBadge v-else status="offline" />
+              </template>
+            </el-table-column>
+            <template #empty>
+              <EmptyState title="暂无历史版本" />
+            </template>
+          </el-table>
+        </el-tab-pane>
+
+        <!-- 工具清单 -->
+        <el-tab-pane :label="`工具清单（${tools.length}）`" name="tools">
+          <div class="tools-toolbar">
+            <el-button v-perm="'developer'" type="primary" :icon="Plus" size="small" @click="router.push(`/service/${encodeURIComponent(name)}/tool/create`)">
+              创建工具
+            </el-button>
+          </div>
+          <el-table :data="tools" @row-click="goTool">
+            <el-table-column label="工具名" min-width="200">
+              <template #default="{ row }">
+                <a class="mono">{{ row.name }}</a>
+              </template>
+            </el-table-column>
+            <el-table-column label="描述" min-width="240">
+              <template #default="{ row }"><span class="text-secondary">{{ display(row.description) }}</span></template>
+            </el-table-column>
+            <el-table-column label="状态" width="110">
+              <template #default="{ row }">
+                <StatusBadge v-if="row.enabled" status="published" />
+                <StatusBadge v-else status="offline" />
+              </template>
+            </el-table-column>
+            <template #empty>
+              <EmptyState title="还没有工具" desc="从 YApi 批量导入，或手动创建第一个。">
+                <el-button v-perm="'developer'" type="primary" @click="router.push('/yapi')">从 YApi 导入</el-button>
+                <el-button v-perm="'developer'" @click="router.push(`/service/${encodeURIComponent(name)}/tool/create`)">手动创建</el-button>
+              </EmptyState>
+            </template>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </template>
+
+    <!-- 加载失败 / 服务不存在：避免整页空白 -->
+    <template v-else-if="!loading">
+      <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError">
+        <template #default>
+          <el-button size="small" @click="load">重试</el-button>
+          <el-button size="small" @click="router.push('/service')">返回服务列表</el-button>
+        </template>
+      </el-alert>
+      <EmptyState v-else title="服务不存在或已被删除">
+        <el-button @click="router.push('/service')">返回服务列表</el-button>
+      </EmptyState>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.effective-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-6);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-card);
+}
+.tools-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-3);
+}
+.latest-tag {
+  margin-left: var(--space-2);
+}
+</style>

@@ -1,0 +1,113 @@
+/**
+ * 设计 Token（04-管理前端设计.md §4.1–4.3）
+ * 亮色为默认；暗色 P2 交付，此处预留 html.dark 一套。
+ * oklch 值按规范原样使用，构建期不转换。
+ */
+
+:root {
+  /* ===== 中性色（冷灰，带微量蓝相） ===== */
+  --bg-canvas: oklch(0.966 0.004 250);       /* ≈ #F1F2F5 页面底（再压暗，白卡厚感对比） */
+  --bg-elevated: oklch(1 0 0);               /* ≈ #FFFFFF 侧栏/卡片/弹层（纯白，与灰底拉开） */
+  --bg-subtle: oklch(0.948 0.005 250);       /* ≈ #EEEFF2 表头/hover/代码块底 */
+  --border-default: oklch(0.9 0.005 250);    /* ≈ #DADBE0 细纹边框（略加深，框住白卡） */
+  --text-primary: oklch(0.21 0.008 250);     /* ≈ #1B1B1F 标题/正文 */
+  --text-secondary: oklch(0.44 0.01 250);    /* ≈ #53555F 次要信息 */
+  --text-tertiary: oklch(0.6 0.01 250);      /* ≈ #86878F 占位/禁用/辅助 */
+
+  /* ===== 强调色（曜石靛，唯一品牌色） ===== */
+  --accent: oklch(0.5 0.2 272);              /* ≈ #4F46E5 主按钮/选中/链接 */
+  --accent-hover: oklch(0.44 0.19 272);
+  --accent-subtle: oklch(0.95 0.02 272);     /* ≈ #EEEFFB 选中行/当前菜单底 */
+  --accent-fg: oklch(0.98 0 0);              /* 主按钮文字 */
+
+  /* ===== 语义色（徽章/图表/告警共用，各配 -subtle 浅底色） ===== */
+  --success: oklch(0.66 0.16 155);
+  --success-subtle: oklch(0.95 0.04 155);
+  --warning: oklch(0.76 0.14 75);
+  --warning-subtle: oklch(0.96 0.05 90);
+  --danger: oklch(0.57 0.21 27);
+  --danger-subtle: oklch(0.95 0.03 27);
+  --info: var(--text-secondary);
+  --info-subtle: var(--bg-subtle);
+
+  /* ===== 字号阶梯（比例 1.125，基准 15px） ===== */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 15px;   /* 正文 */
+  --text-md: 17px;
+  --text-lg: 20px;
+  --text-xl: 23px;
+  --text-2xl: 27px;
+  --text-3xl: 32px;
+
+  /* ===== 字族栈（§4.2） ===== */
+  --font-ui: "Geist", system-ui, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Consolas, monospace;
+
+  /* ===== 间距（4px 基准） ===== */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* ===== 圆角 ===== */
+  --radius-control: 6px;
+  --radius-card: 10px;
+  --radius-dialog: 10px;
+  --radius-pill: 999px;
+
+  /* ===== 阴影：卡片"板材"质感——底部 1px 内嵌压边模拟厚度 + 双层环境光投影 ===== */
+  --shadow-card:
+    inset 0 -1px 0 rgb(27 27 31 / 6%),
+    0 2px 3px rgb(27 27 31 / 6%),
+    0 6px 18px rgb(27 27 31 / 7%);
+  --shadow-card-hover:
+    inset 0 -1px 0 rgb(27 27 31 / 6%),
+    0 3px 7px rgb(27 27 31 / 8%),
+    0 16px 40px rgb(27 27 31 / 10%);
+  --shadow-overlay: 0 8px 24px rgb(0 0 0 / 8%);
+
+  /* ===== 布局 ===== */
+  --sidebar-width: 232px;
+  --sidebar-width-collapsed: 64px;
+  --topbar-height: 56px;
+  --content-max-width: 1360px;
+  --table-row-height: 52px;        /* 宽松档 */
+  --table-row-height-compact: 44px; /* 紧凑档 */
+
+  /* ===== 动效（§4.7） ===== */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-hover: 120ms;
+  --duration-overlay: 180ms;
+  --duration-page: 240ms;
+}
+
+/* ===== 暗色预留（P2 交付，token 先就绪） ===== */
+html.dark {
+  --bg-canvas: oklch(0.155 0.008 260);
+  --bg-elevated: oklch(0.205 0.01 260);      /* 卡片面提亮，与页面底拉开 5% */
+  --bg-subtle: oklch(0.24 0.01 260);
+  --border-default: oklch(0.32 0.012 260);
+  --text-primary: oklch(0.93 0.005 250);
+  --text-secondary: oklch(0.7 0.01 250);
+  --text-tertiary: oklch(0.55 0.01 250);
+
+  --accent-subtle: oklch(0.28 0.06 272);
+  --success-subtle: oklch(0.28 0.05 155);
+  --warning-subtle: oklch(0.3 0.05 90);
+  --danger-subtle: oklch(0.3 0.06 27);
+
+  /* 暗色下厚度靠顶部 1px 内嵌高光 + 多层黑影表达 */
+  --shadow-card:
+    inset 0 1px 0 rgb(255 255 255 / 5%),
+    0 2px 4px rgb(0 0 0 / 55%),
+    0 8px 24px rgb(0 0 0 / 45%);
+  --shadow-card-hover:
+    inset 0 1px 0 rgb(255 255 255 / 7%),
+    0 3px 8px rgb(0 0 0 / 60%),
+    0 16px 40px rgb(0 0 0 / 50%);
+  --shadow-overlay: 0 8px 24px rgb(0 0 0 / 40%);
+}
