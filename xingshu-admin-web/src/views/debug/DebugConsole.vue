@@ -166,6 +166,10 @@ function restore(item: DebugHistoryItem) {
 /* ---- 结果展示 ---- */
 const resultText = computed(() => {
   if (!result.value) return ''
+  // 优先展示结构化结果（MCP 2025-06-18+ outputSchema），无则回退 content 文本
+  if (result.value.structuredContent !== undefined && result.value.structuredContent !== null) {
+    return JSON.stringify(result.value.structuredContent, null, 2)
+  }
   const contents = result.value.content ?? []
   if (!contents.length) return '{}'
   return contents.map((c) => c.text ?? JSON.stringify(c, null, 2)).join('\n')
@@ -271,7 +275,12 @@ watch(instanceId, async () => {
       <main class="col col-form">
         <template v-if="current">
           <div class="tool-head">
-            <h3>{{ current.name.includes('_tools_') ? current.name.split('_tools_')[1] : current.name }}</h3>
+            <div class="tool-title-row">
+              <h3>{{ current.title || (current.name.includes('_tools_') ? current.name.split('_tools_')[1] : current.name) }}</h3>
+              <el-tag v-if="!!current.annotations?.readOnlyHint" size="small" type="info">只读</el-tag>
+              <el-tag v-if="!!current.annotations?.destructiveHint" size="small" type="danger">破坏性</el-tag>
+              <el-tag v-if="current.outputSchema" size="small" type="success">结构化输出</el-tag>
+            </div>
             <p class="text-secondary" style="margin: 0; font-size: var(--text-sm)">{{ current.description || '--' }}</p>
           </div>
           <el-form label-position="top">
@@ -462,6 +471,11 @@ watch(instanceId, async () => {
 }
 .tool-head {
   margin-bottom: var(--space-4);
+}
+.tool-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 .tool-head h3 {
   margin: 0 0 var(--space-1);

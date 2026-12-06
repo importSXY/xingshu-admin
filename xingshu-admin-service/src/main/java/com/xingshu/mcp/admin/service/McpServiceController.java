@@ -49,6 +49,12 @@ public class McpServiceController {
         return Result.ok(serviceService.detail(name, version));
     }
 
+    /** 客户端接入信息：所属分组、MCP 端点、各实例完整 URL、网关侧工具名。 */
+    @GetMapping("/{name}/connection")
+    public Result<Map<String, Object>> connection(@PathVariable String name) {
+        return Result.ok(serviceService.connection(name));
+    }
+
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN','DEVELOPER')")
     public Result<Void> create(@Valid @RequestBody ServiceUpsertRequest request) {

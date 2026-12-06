@@ -41,7 +41,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class YapiImportService {
 
-    private final ApiDocSource apiDocSource;
+    private final ApiDocSourceRegistry registry;
     private final YapiMapper yapiMapper;
     private final YapiProjectService projectService;
     private final ImportDraftMapper draftMapper;
@@ -59,6 +59,7 @@ public class YapiImportService {
         if (interfaceIds == null || interfaceIds.isEmpty()) {
             throw new BizException(ErrorCode.VALIDATION_ERROR, "interfaceIds 不能为空");
         }
+        ApiDocSource apiDocSource = registry.resolve(project.getSourceType());
         List<Map<String, Object>> tools = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         Set<String> usedNames = new LinkedHashSet<>();

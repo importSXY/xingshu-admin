@@ -13,24 +13,25 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * YApi 接口浏览装配：把 YApi 原生响应转换为前端契约结构。
+ * 接口浏览装配：把来源实现（YApi / OpenAPI）的原始响应转换为前端契约结构。
  * 分组树（含子分组与接口数量）+ 全量接口列表（_id→id、catid→catId 字段映射）。
  */
 @Service
 @RequiredArgsConstructor
 public class YapiBrowseService {
 
-    private final ApiDocSource apiDocSource;
+    private final ApiDocSourceRegistry registry;
     private final YapiProjectService projectService;
     private final YapiMapper yapiMapper;
 
     /**
      * 分组树：{@code [{id, name, count, children?}]}。
-     * count 为父级直接接口数 + 全部子孙分组接口数；兼容两种 YApi 菜单结构：
+     * count 为父级直接接口数 + 全部子孙分组接口数；兼容两种菜单结构：
      * ① getCatMenu 自带 list 嵌套子分组；② 平铺返回，以 parent_id（<=0 为一级）关联。
      */
     public List<Map<String, Object>> catTree(Long projectDbId) {
         YapiProject project = projectService.require(projectDbId);
+        ApiDocSource apiDocSource = registry.resolve(project.getSourceType());
         JsonNode menu = apiDocSource.getCatMenu(project);
         Map<Long, Integer> directCounts = new HashMap<>();
         for (JsonNode it : apiDocSource.listAllInterfaces(project)) {
@@ -57,6 +58,7 @@ public class YapiBrowseService {
      */
     public List<Map<String, Object>> interfaces(Long projectDbId, Long catId) {
         YapiProject project = projectService.require(projectDbId);
+        ApiDocSource apiDocSource = registry.resolve(project.getSourceType());
         List<JsonNode> raw = (catId == null)
                 ? apiDocSource.listAllInterfaces(project)
                 : apiDocSource.listAllCatInterfaces(project, catId);

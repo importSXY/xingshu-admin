@@ -47,7 +47,7 @@ const menus: MenuItem[] = [
   { path: '/monitor', title: '仪表盘', icon: Odometer },
   { path: '/service', title: '服务管理', icon: Box },
   { path: '/tool', title: '工具', icon: Cpu },
-  { path: '/yapi', title: 'YApi 导入', icon: Upload, roles: ['developer'], capability: 'apiDoc' },
+  { path: '/yapi', title: '接口导入', icon: Upload, roles: ['developer'] },
   { path: '/debug', title: '在线调试', icon: Aim, roles: ['developer'] },
   {
     path: '/system',

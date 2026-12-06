@@ -8,7 +8,6 @@ import com.xingshu.mcp.admin.common.ErrorCode;
 import com.xingshu.mcp.admin.spi.ApiDocSource;
 import com.xingshu.mcp.admin.yapi.entity.YapiProject;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -26,6 +25,9 @@ import java.util.function.BiFunction;
  * YApi OpenAPI 客户端（03 篇 §5.1）：
  * project/get、interface/list_cat、interface/get、interface/getCatMenu 四端点；
  * token 经 AES-256 解密后注入 query param；响应信封 {errcode, errmsg, data} 统一解包。
+ *
+ * <p>YApi 站点地址与 token 均来自界面维护的来源配置（{@code yapi_projects}），
+ * 不再依赖部署方的 YAPI_BASE_URL。</p>
  */
 @Component
 @RequiredArgsConstructor
@@ -35,27 +37,18 @@ public class YapiClient implements ApiDocSource {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, RestClient> clients = new ConcurrentHashMap<>();
 
-    /** YApi 服务地址（部署方通过 xingshu.yapi.base-url / YAPI_BASE_URL 配置）。 */
-    @Value("${xingshu.yapi.base-url:}")
-    private String configuredBaseUrl;
-
     @Override
     public String id() {
         return "yapi";
     }
 
     @Override
-    public boolean available() {
-        return configuredBaseUrl != null && !configuredBaseUrl.isBlank();
-    }
-
-    @Override
-    public String unavailableReason() {
-        return available() ? null
-                : "未配置 YApi 地址，接口导入不可用，请设置环境变量 YAPI_BASE_URL（对应 xingshu.yapi.base-url）";
+    public String sourceType() {
+        return YapiProject.TYPE_YAPI;
     }
 
     /** 项目名称等基本信息（配置管理连通性测试）。 */
+    @Override
     public JsonNode getProject(YapiProject project) {
         return call(project, UriComponentsBuilder.fromPath("/api/project/get")
                 .queryParam("token", token(project))
@@ -119,19 +112,38 @@ public class YapiClient implements ApiDocSource {
         return all;
     }
 
-    /** 用 token 反查项目 _id：/api/project/get 只依赖 token，因此添加项目时无需手填 project_id。 */
-    public long fetchProjectId(String baseUrl, String tokenPlain) {
-        JsonNode data = call(baseUrl, UriComponentsBuilder.fromPath("/api/project/get")
-                .queryParam("token", tokenPlain)
-                .build().toUriString());
+    /**
+     * 用 token 反查项目 _id：/api/project/get 只依赖 token，因此添加项目时无需手填 project_id。
+     * 返回值即 {@code project_id}（字符串形式，便于 SPI 统一）。
+     */
+    @Override
+    public String verify(YapiProject project, String tokenPlain) {
+        if (project.getBaseUrl() == null || project.getBaseUrl().isBlank()) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "YApi 地址不能为空");
+        }
+        if (tokenPlain == null || tokenPlain.isBlank()) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "YApi token 不能为空");
+        }
+        JsonNode data = getProject(project.getBaseUrl(), tokenPlain);
         if (data == null || !data.has("_id")) {
             throw new BizException(ErrorCode.YAPI_ERROR, "YApi 未返回项目信息，请检查 token 是否正确");
         }
-        return data.get("_id").asLong();
+        return data.get("_id").asText();
+    }
+
+    /** getProject 的免密版本：添加/修改项目时用明文 token 做连通性校验。 */
+    private JsonNode getProject(String baseUrl, String tokenPlain) {
+        return call(baseUrl, UriComponentsBuilder.fromPath("/api/project/get")
+                .queryParam("token", tokenPlain)
+                .build().toUriString());
     }
 
     private String token(YapiProject project) {
-        return cryptoUtils.decrypt(project.getTokenCipher());
+        String cipher = project.getTokenCipher();
+        if (cipher == null || cipher.isBlank()) {
+            throw new BizException(ErrorCode.YAPI_AUTH_ERROR, "该项目未配置 token");
+        }
+        return cryptoUtils.decrypt(cipher);
     }
 
     private JsonNode call(YapiProject project, String uri) {
@@ -140,7 +152,7 @@ public class YapiClient implements ApiDocSource {
 
     private JsonNode call(String baseUrl, String uri) {
         if (baseUrl == null || baseUrl.isBlank()) {
-            throw new BizException(ErrorCode.API_DOC_SOURCE_UNAVAILABLE, unavailableReason());
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "该来源未配置 YApi 地址");
         }
         RestClient client = clients.computeIfAbsent(baseUrl, base -> {
             HttpClient httpClient = HttpClient.newBuilder()

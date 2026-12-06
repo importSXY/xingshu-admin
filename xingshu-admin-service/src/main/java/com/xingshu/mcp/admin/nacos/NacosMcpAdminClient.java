@@ -325,18 +325,29 @@ public class NacosMcpAdminClient implements McpRegistry {
         }
     }
 
-    /** 幂等读：最多 3 次尝试（重试 2 次），每次网络故障切换下一节点。 */
+    /**
+     * 幂等读：每个候选基址最多各试一次（至少 3 次），网络故障或 404 都切换下一候选。
+     * 404 切换用于「控制台端口/contextPath 与实际部署不符」的自动回退。
+     */
     private String readRaw(String uri) {
         requireConfigured();
         ResourceAccessException lastNetworkError = null;
-        for (int attempt = 1; attempt <= 3; attempt++) {
+        int attempts = Math.max(3, endpoints.size());
+        for (int attempt = 1; attempt <= attempts; attempt++) {
             String base = attempt == 1 ? endpoints.current() : endpoints.failover();
             try {
                 ResponseEntity<String> entity = exchangeWithAuthRetry(HttpMethod.GET, uri, null, null, base);
-                return ensureSuccess(entity);
+                return ensureSuccess(entity, uri);
             } catch (ResourceAccessException e) {
                 lastNetworkError = e;
                 log.warn("Nacos 读请求网络异常（节点 {}），第 {} 次尝试: {}", base, attempt, e.getMessage());
+            } catch (BizException e) {
+                if (e.getCode() == ErrorCode.NACOS_NOT_FOUND.getCode() && attempt < attempts) {
+                    log.warn("Nacos 读请求 404，切换下一候选基址（第 {} 个 / 共 {} 个）: {}",
+                            attempt, attempts, base);
+                    continue;
+                }
+                throw e;
             }
         }
         throw new BizException(ErrorCode.NACOS_TIMEOUT, "Nacos 读请求超时/网络异常: "
@@ -350,7 +361,7 @@ public class NacosMcpAdminClient implements McpRegistry {
         try {
             ResponseEntity<String> entity = exchangeWithAuthRetry(method, uri, form,
                     MediaType.APPLICATION_FORM_URLENCODED, base);
-            return ensureSuccess(entity);
+            return ensureSuccess(entity, uri);
         } catch (ResourceAccessException e) {
             if (isConnectFailure(e) && endpoints.size() > 1) {
                 return writeFailoverOnce(uri, method, form, base, e);
@@ -366,7 +377,7 @@ public class NacosMcpAdminClient implements McpRegistry {
         try {
             ResponseEntity<String> entity = exchangeWithAuthRetry(method, uri, form,
                     MediaType.APPLICATION_FORM_URLENCODED, next);
-            return ensureSuccess(entity);
+            return ensureSuccess(entity, uri);
         } catch (ResourceAccessException e2) {
             throw new BizException(ErrorCode.NACOS_TIMEOUT, "Nacos 写请求超时/网络异常: " + e2.getMessage());
         }
@@ -378,14 +389,14 @@ public class NacosMcpAdminClient implements McpRegistry {
         String base = endpoints.current();
         try {
             ResponseEntity<String> entity = exchangeWithAuthRetryJson(method, uri, body, base);
-            return ensureSuccess(entity);
+            return ensureSuccess(entity, uri);
         } catch (ResourceAccessException e) {
             if (isConnectFailure(e) && endpoints.size() > 1) {
                 String next = endpoints.failover();
                 log.warn("Nacos 节点 {} 连接失败，写请求转移节点 {} 重试一次: {}", base, next, e.getMessage());
                 try {
                     ResponseEntity<String> entity = exchangeWithAuthRetryJson(method, uri, body, next);
-                    return ensureSuccess(entity);
+                    return ensureSuccess(entity, uri);
                 } catch (ResourceAccessException e2) {
                     throw new BizException(ErrorCode.NACOS_TIMEOUT, "Nacos 写请求超时/网络异常: " + e2.getMessage());
                 }
@@ -427,9 +438,10 @@ public class NacosMcpAdminClient implements McpRegistry {
 
     private ResponseEntity<String> doExchange(HttpMethod method, String uri, MultiValueMap<String, String> form,
                                               String token, MediaType contentType, String base) {
-        RestClient.RequestBodySpec spec = restClient.method(method)
-                .uri(base + uri)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        RestClient.RequestBodySpec spec = restClient.method(method).uri(base + uri);
+        if (token != null && !token.isBlank()) {
+            spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        }
         if (form != null && contentType != null) {
             spec.contentType(contentType).body(form);
         }
@@ -438,9 +450,10 @@ public class NacosMcpAdminClient implements McpRegistry {
     }
 
     private ResponseEntity<String> doExchangeJson(HttpMethod method, String uri, JsonNode body, String token, String base) {
-        RestClient.RequestBodySpec spec = restClient.method(method)
-                .uri(base + uri)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        RestClient.RequestBodySpec spec = restClient.method(method).uri(base + uri);
+        if (token != null && !token.isBlank()) {
+            spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        }
         if (body != null) {
             spec.contentType(MediaType.APPLICATION_JSON).body(body);
         }
@@ -448,12 +461,14 @@ public class NacosMcpAdminClient implements McpRegistry {
                 .body(res.bodyTo(String.class)));
     }
 
-    private String ensureSuccess(ResponseEntity<String> entity) {
+    private String ensureSuccess(ResponseEntity<String> entity, String uri) {
         int status = entity.getStatusCode().value();
         if (status == 401) {
             throw new BizException(ErrorCode.NACOS_AUTH_ERROR, "Nacos 控制台鉴权失败（401）");
         }
         if (status == 404) {
+            log.warn("Nacos 返回 404（uri={}）：请确认 context-path（默认 /nacos）与 console-api-url "
+                    + "是否指向提供 /v3/console/ai/mcp 的节点（Nacos 3 分离部署时控制台通常在独立端口）", uri);
             throw new BizException(ErrorCode.NACOS_NOT_FOUND);
         }
         if (!entity.getStatusCode().is2xxSuccessful()) {

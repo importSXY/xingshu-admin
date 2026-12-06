@@ -8,6 +8,7 @@ import type {
   NamingInstanceStatus,
   OnlineOfflineResult,
   PageResult,
+  ServiceConnection,
   ServiceListItem
 } from '@/types'
 
@@ -43,6 +44,8 @@ export interface ServiceFormModel {
   bizDesc?: string
   /** 数组形式，api 层转逗号串 */
   tags?: string[]
+  /** 网关虚拟 MCP Server 分组，空 = default */
+  serverGroup?: string
 }
 
 export const serviceApi = {
@@ -60,6 +63,9 @@ export const serviceApi = {
   /** 上线/下线 = 网关服务清单进出 */
   online: (name: string) => post<OnlineOfflineResult>(`/mcp-services/${encodeURIComponent(name)}/online`),
   offline: (name: string) => post<OnlineOfflineResult>(`/mcp-services/${encodeURIComponent(name)}/offline`),
+  /** 客户端接入信息：分组、端点、实例 URL、网关侧工具名 */
+  connection: (name: string) =>
+    get<ServiceConnection>(`/mcp-services/${encodeURIComponent(name)}/connection`),
   /** REF 端点下拉：Nacos 命名服务候选 */
   namingServices: (keyword?: string) =>
     get<Array<{ namespaceId: string; groupName: string; serviceName: string }>>('/mcp-services/naming-services', {
@@ -86,11 +92,12 @@ export const serviceApi = {
 /** 前端表单模型 → 后端 SavePayload（tags 数组转逗号串） */
 function toSavePayload(p: ServiceFormModel) {
   const binding =
-    p.owner || p.bizDesc || (p.tags && p.tags.length)
+    p.owner || p.bizDesc || p.serverGroup || (p.tags && p.tags.length)
       ? {
           owner: p.owner || undefined,
           bizDesc: p.bizDesc || undefined,
-          tags: p.tags && p.tags.length ? p.tags.join(',') : undefined
+          tags: p.tags && p.tags.length ? p.tags.join(',') : undefined,
+          serverGroup: p.serverGroup || undefined
         }
       : undefined
   return {

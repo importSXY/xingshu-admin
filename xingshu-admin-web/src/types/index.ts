@@ -96,6 +96,21 @@ export interface ServiceBinding {
   /** 逗号分隔字符串 */
   tags?: string
   bizDesc?: string
+  /** 网关虚拟 MCP Server 分组：default 端点 /mcp，其余 /mcp/{group} */
+  serverGroup?: string
+}
+
+/** 客户端接入信息（GET /mcp-services/{name}/connection） */
+export interface ServiceConnection {
+  name: string
+  group: string
+  endpoint: string
+  transport: string
+  online: boolean
+  toolPrefix: string
+  tools: Array<{ name: string; exposedName: string; description?: string }>
+  candidates: Array<{ instanceId: number; name: string; envTag?: string; url: string }>
+  hint: string
 }
 
 /** 服务列表项（替换旧 McpServiceSummary） */
@@ -111,6 +126,8 @@ export interface ServiceListItem {
   /** 逗号分隔字符串 */
   tags?: string
   bizDesc?: string
+  /** 所属虚拟 MCP Server 分组，空 = default */
+  serverGroup?: string
   allVersions?: string[]
 }
 
@@ -158,6 +175,7 @@ export interface ServiceSavePayload {
     owner?: string
     tags?: string
     bizDesc?: string
+    serverGroup?: string
   }
   toolSpecification?: {
     tools: Array<{ name: string; description?: string; inputSchema?: JsonSchema }>
@@ -274,22 +292,44 @@ export interface TemplateValidateResult {
   warnings: Array<{ field?: string; message: string }>
 }
 
-/* ===================== YApi ===================== */
+/* ===================== 接口导入 ===================== */
+
+/** 接口来源类型：YApi 控制台 / OpenAPI（Swagger、Knife4j、springdoc、Apifox 导出等） */
+export type ApiDocSourceType = 'YAPI' | 'OPENAPI'
 
 export interface YapiProject {
   id: number
   name: string
+  sourceType: ApiDocSourceType
+  /** 服务地址：YApi 站点，或 OpenAPI 文档所在服务根地址 */
   baseUrl: string
-  projectId: number
+  /** OpenAPI 文档地址（sourceType=OPENAPI） */
+  specUrl?: string
+  /** 鉴权头名称，如 Authorization / X-API-Key */
+  authHeader?: string
+  /** YApi 项目 ID（OpenAPI 为空） */
+  projectId?: number | null
   /** AES 密文 */
   tokenCipher?: string
   /** UI 掩码展示 */
   tokenMask?: string
-  /** 明文 token（仅写入时传递，后端 AES 加密存储） */
-  token?: string
   createdBy?: string
   createdAt?: string
   updatedAt?: string
+}
+
+/** 新增/编辑来源配置的提交体 */
+export interface ApiDocProjectPayload {
+  name: string
+  sourceType: ApiDocSourceType
+  /** YApi 站点或服务根地址 */
+  baseUrl?: string
+  /** OpenAPI 文档地址 */
+  specUrl?: string
+  /** 鉴权头名称 */
+  authHeader?: string
+  /** 凭证明文：YApi token 或 OpenAPI 鉴权值；编辑时留空表示不修改 */
+  credential?: string
 }
 
 export interface YapiCat {
@@ -392,12 +432,20 @@ export interface InstanceMetrics {
 
 export interface DebugTool {
   name: string
+  /** 展示名（MCP 2025-06-18 起），缺省回退 name */
+  title?: string
   description?: string
   inputSchema?: JsonSchema
+  /** 结构化输出 schema */
+  outputSchema?: JsonSchema
+  /** 工具注解：readOnlyHint / destructiveHint / idempotentHint / openWorldHint */
+  annotations?: Record<string, unknown>
 }
 
 export interface DebugCallResult {
   content?: Array<{ type: string; text?: string; [key: string]: unknown }>
+  /** 结构化结果（与 outputSchema 对应） */
+  structuredContent?: unknown
   isError: boolean
   latencyMs: number
 }

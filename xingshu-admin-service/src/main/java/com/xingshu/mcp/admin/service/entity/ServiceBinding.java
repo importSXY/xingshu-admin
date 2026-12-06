@@ -30,6 +30,9 @@ public class ServiceBinding {
     /** 负责人 email */
     private String owner;
 
+    /** 网关虚拟 MCP Server 分组，空等价 default（端点 /mcp） */
+    private String serverGroup;
+
     /** 标签，逗号分隔 */
     private String tags;
 

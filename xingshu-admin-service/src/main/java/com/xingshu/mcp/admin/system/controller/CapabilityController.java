@@ -1,9 +1,9 @@
 package com.xingshu.mcp.admin.system.controller;
 
 import com.xingshu.mcp.admin.common.Result;
-import com.xingshu.mcp.admin.spi.ApiDocSource;
 import com.xingshu.mcp.admin.spi.McpRegistry;
 import com.xingshu.mcp.admin.spi.ServiceListStore;
+import com.xingshu.mcp.admin.yapi.ApiDocSourceRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -17,6 +17,10 @@ import java.util.Map;
  *
  * <p>每一项对应一个 SPI 实现（见 {@link com.xingshu.mcp.admin.spi}）：
  * 注册中心、服务清单存储、API 文档源。未配置时 {@code available=false} 并给出可读原因。</p>
+ *
+ * <p>API 文档源（YApi / OpenAPI）自本版起改为界面化配置，只要对应实现存在即可用，
+ * 具体地址与凭证由用户在导入向导里维护，因此恒返回 {@code available=true}
+ * 并附上支持的来源类型。</p>
  */
 @RestController
 @RequestMapping("/api/v1/capabilities")
@@ -25,7 +29,7 @@ public class CapabilityController {
 
     private final McpRegistry mcpRegistry;
     private final ServiceListStore serviceListStore;
-    private final ApiDocSource apiDocSource;
+    private final ApiDocSourceRegistry apiDocSources;
 
     @GetMapping
     public Result<Map<String, Object>> capabilities() {
@@ -33,7 +37,12 @@ public class CapabilityController {
         body.put("registry", describe(mcpRegistry.id(), mcpRegistry.available(), mcpRegistry.unavailableReason()));
         body.put("serviceList",
                 describe(serviceListStore.id(), serviceListStore.available(), serviceListStore.unavailableReason()));
-        body.put("apiDoc", describe(apiDocSource.id(), apiDocSource.available(), apiDocSource.unavailableReason()));
+
+        Map<String, Object> apiDoc = new LinkedHashMap<>();
+        apiDoc.put("id", "multi-source");
+        apiDoc.put("available", true);
+        apiDoc.put("types", apiDocSources.supportedTypes());
+        body.put("apiDoc", apiDoc);
         return Result.ok(body);
     }
 

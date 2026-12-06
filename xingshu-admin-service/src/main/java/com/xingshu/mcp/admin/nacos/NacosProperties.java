@@ -18,18 +18,25 @@ public class NacosProperties {
     /** 控制台地址，支持逗号分隔集群，如 http://nacos1:8848,http://nacos2:8848 */
     private String consoleBaseUrl;
 
-    /** console contextPath，默认 / */
-    private String contextPath = "/";
+    /** console contextPath，Nacos 默认 /nacos（自 2.x 起未自定义部署时均为该值） */
+    private String contextPath = "/nacos";
 
     /**
      * v3 控制台 API 地址（Nacos 3 分离部署时控制台在独立端口，如 http://host:8080）。
-     * 支持逗号分隔；为空则回退为「console-base-url 节点 + contextPath」。
+     * 支持逗号分隔；为空则按「主节点主机 + console-api-port」自动推导，并保留
+     * 「主节点 + contextPath」作为最后回退（内置控制台的部署）。
      */
     private String consoleApiUrl;
+
+    /** 分离部署时控制台端口（Nacos 3 默认 8080），仅在 console-api-url 未配置时用于推导。 */
+    private int consoleApiPort = 8080;
 
     private String username;
 
     private String password;
+
+    /** Nacos 是否开启鉴权；false 时跳过登录、请求不携带 Authorization（内网关闭鉴权的部署） */
+    private boolean authEnabled = true;
 
     /** 目标命名空间 */
     private String namespace = "public";

@@ -10,6 +10,7 @@ import com.xingshu.mcp.admin.common.PageResult;
 import com.xingshu.mcp.admin.common.ToolNameValidator;
 import com.xingshu.mcp.admin.monitor.GatewayInternalClient;
 import com.xingshu.mcp.admin.nacos.NacosProperties;
+import com.xingshu.mcp.admin.nacos.ServiceListPublisher;
 import com.xingshu.mcp.admin.nacos.model.NacosMcpModels.EndpointSpecification;
 import com.xingshu.mcp.admin.nacos.model.NacosMcpModels.McpListResult;
 import com.xingshu.mcp.admin.nacos.model.NacosMcpModels.McpServerDetail;
@@ -263,12 +264,14 @@ public class McpServiceService {
     }
 
     /**
-     * 上线：服务名加入清单并发布，2s 后逐实例验证生效。
+     * 上线：服务名加入所属分组的清单并发布，2s 后逐实例验证生效。
+     *
+     * <p>分组来自 service_bindings.server_group（空 = default），决定客户端从哪个 MCP 端点看到该服务的工具。</p>
      */
     @Audited(action = "service.online", targetType = "service", targetId = "#name")
     public Map<String, Object> online(String name) {
         requireDetail(name, null);
-        Set<String> names = serviceListStore.online(name);
+        Set<String> names = serviceListStore.online(name, resolveGroup(name));
         return verifyEffect(name, true, names);
     }
 
@@ -293,6 +296,60 @@ public class McpServiceService {
         }
         Map<String, ToolMeta> metaMap = ts.getToolsMeta() == null ? Map.of() : ts.getToolsMeta();
         return ts.getTools().stream().map(t -> toToolView(t, metaMap.get(t.getName()))).toList();
+    }
+
+    /**
+     * 客户端接入信息：客户端连的是网关的虚拟 MCP Server 端点，而不是某个服务的注册地址。
+     *
+     * <p>返回本服务所属分组、端点路径、各网关实例的完整 URL、以及网关侧实际暴露的工具名
+     * （{@code {service}_tools_{tool}}），供详情页「接入」区块直接展示与复制。</p>
+     */
+    public Map<String, Object> connection(String name) {
+        McpServerDetail detail = requireDetail(name, null);
+        String group = resolveGroup(name);
+        String endpoint = ServiceListPublisher.endpointOf(group);
+        String toolPrefix = name + "_tools_";
+
+        List<Map<String, Object>> tools = new ArrayList<>();
+        ToolSpecification ts = detail.getToolSpec();
+        if (ts != null && ts.getTools() != null) {
+            Map<String, ToolMeta> metaMap = ts.getToolsMeta() == null ? Map.of() : ts.getToolsMeta();
+            for (Tool tool : ts.getTools()) {
+                ToolMeta meta = metaMap.get(tool.getName());
+                if (meta != null && Boolean.FALSE.equals(meta.getEnabled())) {
+                    continue;
+                }
+                Map<String, Object> view = new LinkedHashMap<>();
+                view.put("name", tool.getName());
+                view.put("exposedName", toolPrefix + tool.getName());
+                view.put("description", tool.getDescription());
+                tools.add(view);
+            }
+        }
+
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        for (GatewayInstance instance : instanceService.listEnabled()) {
+            String baseUrl = instance.getBaseUrl() == null ? "" : instance.getBaseUrl().trim().replaceAll("/+$", "");
+            Map<String, Object> candidate = new LinkedHashMap<>();
+            candidate.put("instanceId", instance.getId());
+            candidate.put("name", instance.getName());
+            candidate.put("envTag", instance.getEnvTag());
+            candidate.put("url", baseUrl + endpoint);
+            candidates.add(candidate);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("name", name);
+        result.put("group", group);
+        result.put("endpoint", endpoint);
+        result.put("transport", "streamable-http");
+        result.put("online", safeOnlineNames().contains(name));
+        result.put("toolPrefix", toolPrefix);
+        result.put("tools", tools);
+        result.put("candidates", candidates);
+        result.put("hint", "客户端连接的是网关的虚拟 MCP Server 端点，本服务的工具在网关中以 " + toolPrefix
+                + " 前缀暴露；服务未上线时不会出现在 tools/list 中。");
+        return result;
     }
 
     public Map<String, Object> getTool(String name, String toolName) {
@@ -760,17 +817,37 @@ public class McpServiceService {
             binding.setGroupName(StringUtils.hasText(endpoint.getGroupName()) ? endpoint.getGroupName() : "DEFAULT_GROUP");
             binding.setBackendServiceRef(endpoint.getServiceName());
         }
+        String previousGroup = isNew ? ServiceListStore.DEFAULT_GROUP
+                : ServiceListPublisher.normalizeGroup(binding.getServerGroup());
         if (dto != null) {
             binding.setOwner(StringUtils.hasText(dto.getOwner()) ? dto.getOwner()
                     : SecurityUtils.currentEmailOrUnknown());
             binding.setTags(dto.getTags() == null ? "" : dto.getTags());
             binding.setBizDesc(dto.getBizDesc() == null ? "" : dto.getBizDesc());
+            binding.setServerGroup(ServiceListPublisher.normalizeGroup(dto.getServerGroup()));
+        } else if (!StringUtils.hasText(binding.getServerGroup())) {
+            binding.setServerGroup(ServiceListStore.DEFAULT_GROUP);
         }
         if (isNew) {
             bindingMapper.insert(binding);
         } else {
             bindingMapper.updateById(binding);
         }
+        // 已上线的服务换组后需要重新发布清单，否则客户端仍在旧端点看到它
+        String currentGroup = ServiceListPublisher.normalizeGroup(binding.getServerGroup());
+        if (!isNew && !currentGroup.equals(previousGroup) && safeOnlineNames().contains(request.getName())) {
+            try {
+                serviceListStore.online(request.getName(), currentGroup);
+                log.info("服务 [{}] 分组变更 {} -> {}，清单已重新发布", request.getName(), previousGroup, currentGroup);
+            } catch (Exception e) {
+                log.warn("服务 [{}] 分组变更后重新发布清单失败，请手动重新上线: {}", request.getName(), e.getMessage());
+            }
+        }
+    }
+
+    /** 服务所属虚拟 MCP Server 分组（无绑定或为空时回落 default）。 */
+    private String resolveGroup(String name) {
+        return safeGroup(bindingOf(name));
     }
 
     private ServiceListItem toListItem(McpServerDetail d, Set<String> onlineNames,
@@ -793,6 +870,19 @@ public class McpServiceService {
             item.setTags(binding.getTags());
             item.setBizDesc(binding.getBizDesc());
         }
+        item.setServerGroup(safeGroup(binding));
         return item;
+    }
+
+    /** 历史数据宽容处理：非法/空分组统一视为 default，避免拖垮列表。 */
+    private static String safeGroup(ServiceBinding binding) {
+        if (binding == null) {
+            return ServiceListStore.DEFAULT_GROUP;
+        }
+        try {
+            return ServiceListPublisher.normalizeGroup(binding.getServerGroup());
+        } catch (BizException e) {
+            return ServiceListStore.DEFAULT_GROUP;
+        }
     }
 }
