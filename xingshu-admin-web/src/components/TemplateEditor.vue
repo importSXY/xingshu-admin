@@ -4,7 +4,7 @@
  * 大模版（>50KB）默认只读折叠，编辑走弹层（§5 大 JSON 处理）。
  */
 import { computed, ref } from 'vue'
-import { FullScreen } from '@element-plus/icons-vue'
+import { FullScreen } from '@/components/icons'
 import MonacoEditor from './MonacoEditor.vue'
 
 const props = withDefaults(
@@ -75,7 +75,7 @@ function applyDialog() {
   padding: var(--space-2) var(--space-3);
   margin-bottom: var(--space-2);
   background: var(--warning-subtle);
-  color: var(--warning);
+  color: var(--warning-text);
   border-radius: var(--radius-control);
   font-size: var(--text-sm);
 }

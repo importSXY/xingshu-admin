@@ -6,7 +6,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Clock, CopyDocument, Cpu, Refresh } from '@element-plus/icons-vue'
+import { CircleCheckFilled, CircleCloseFilled, Clock, CopyDocument, Cpu, Refresh } from '@/components/icons'
 import { debugApi } from '@/api/debug'
 import { useAppStore } from '@/stores/app'
 import MonacoEditor from '@/components/MonacoEditor.vue'
@@ -354,7 +354,10 @@ async function loadTools() {
         <template v-if="result">
           <div class="result-head">
             <span :class="result.isError ? 'text-danger' : 'text-success'" class="result-status">
-              {{ result.isError ? '✗ 失败' : '✓ 成功' }}
+              <el-icon class="result-status-icon">
+                <CircleCloseFilled v-if="result.isError" /><CircleCheckFilled v-else />
+              </el-icon>
+              {{ result.isError ? '失败' : '成功' }}
             </span>
             <span class="mono text-tertiary">{{ latencyText(result.latencyMs) }}</span>
             <span class="mono text-tertiary" style="font-size: var(--text-xs)">{{ timeText(lastCallAt) }}</span>
@@ -491,7 +494,7 @@ async function loadTools() {
 }
 .tool-item.active {
   background: var(--accent-subtle);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
 .tool-head {
@@ -506,7 +509,7 @@ async function loadTools() {
   margin: 0 0 var(--space-1);
 }
 .required-mark {
-  color: var(--danger);
+  color: var(--danger-text);
   margin-left: 2px;
 }
 .type-tag {
@@ -522,8 +525,14 @@ async function loadTools() {
   flex-shrink: 0;
 }
 .result-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-weight: 600;
   font-size: var(--text-base);
+}
+.result-status-icon {
+  font-size: 15px;
 }
 .result-collapse {
   margin-top: var(--space-3);

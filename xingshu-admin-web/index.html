@@ -3,8 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>星枢 · MCP Gateway Console</title>
+    <!--
+      主题引导：在任何 CSS/JS 之前打上 html.dark，避免暗色用户刷新时闪一帧亮色。
+      规则必须与 src/composables/theme.ts 的 resolveInitial() 保持一致。
+    -->
+    <script>
+      ;(function () {
+        try {
+          var saved = localStorage.getItem('ui-theme')
+          var dark = saved === 'dark' || (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.classList.toggle('dark', dark)
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

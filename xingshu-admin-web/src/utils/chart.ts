@@ -26,27 +26,27 @@ export interface ChartPalette {
   elevated: string
 }
 const PALETTE_LIGHT: ChartPalette = {
-  accent: '#4F46E5',
-  success: '#2BA471',
-  warning: '#CD9B00',
-  danger: '#D0342C',
+  accent: '#2A557F',
+  success: '#2A9D67',
+  warning: '#D79F3E',
+  danger: '#C9302D',
   textSecondary: '#53555F',
-  textTertiary: '#86878F',
-  border: '#E4E4E8',
-  bgSubtle: '#F4F4F6',
-  elevated: '#FCFCFD'
+  textTertiary: '#6C7278',
+  border: '#DEDFE3',
+  bgSubtle: '#F2F2F4',
+  elevated: '#FFFFFF'
 }
 const PALETTE_DARK: ChartPalette = {
   /* 暗色下语义色相不变、明度抬一档保证可辨 */
-  accent: '#7B78F0',
-  success: '#3CB88A',
-  warning: '#D9A90A',
-  danger: '#E06055',
+  accent: '#96BBE3',
+  success: '#4ECB9B',
+  warning: '#E0B65B',
+  danger: '#F0746A',
   textSecondary: '#AEB1BC',
-  textTertiary: '#7C7E89',
-  border: '#45464E',
-  bgSubtle: '#35363E',
-  elevated: '#232429'
+  textTertiary: '#9EA1AB',
+  border: '#3D3F47',
+  bgSubtle: '#2E3037',
+  elevated: '#26272D'
 }
 
 /** 当前主题调色板（每次渲染时取值，配合 useChart 的主题 watch 自动生效） */
@@ -89,25 +89,55 @@ export function chartTooltip() {
 export function useChart(buildOption: () => EChartsOption, deps: Ref<unknown>[]) {
   const host = ref<HTMLDivElement>()
   let chart: echarts.ECharts | null = null
+  let chartEl: HTMLDivElement | null = null
+  let ro: ResizeObserver | null = null
 
-  const render = () => {
-    if (!chart || !host.value) return
-    chart.setOption(buildOption(), { notMerge: true })
+  /**
+   * 惰性初始化：容器可能不在首帧渲染（外层 v-if / 空态分支），
+   * 此时 ref 为 undefined。绝不能把 undefined 交给 echarts.init —— 它会抛
+   * "Initialize failed: invalid dom."，而该错误发生在 post-flush 中会中断
+   * Vue 的调度队列，导致后续渲染任务（含路由切换）全部卡死。
+   */
+  const ensureChart = () => {
+    const el = host.value
+    if (!el) return null
+    if (!chart || chart.isDisposed() || chartEl !== el) {
+      chart?.dispose()
+      ro?.disconnect()
+      chart = echarts.init(el)
+      chartEl = el
+      /* 容器尺寸变化都要重算：v-show 从 display:none 恢复、栅格换列、侧栏折叠都会触发 */
+      ro = new ResizeObserver(() => chart?.resize())
+      ro.observe(el)
+    }
+    return chart
   }
 
-  const resize = () => chart?.resize()
+  const render = () => {
+    const c = ensureChart()
+    if (!c) return
+    c.setOption(buildOption(), { notMerge: true })
+    /* 初始化时容器可能还是 0×0，setOption 之后补一次尺寸重算 */
+    c.resize()
+  }
+
+  const resize = () => ensureChart()?.resize()
 
   onMounted(() => {
-    chart = echarts.init(host.value!)
     render()
     window.addEventListener('resize', resize)
   })
+  /* 容器挂载/重建（v-if 分支切换）后补一次初始化 */
+  watch(host, () => render(), { flush: 'post' })
   onBeforeUnmount(() => {
     window.removeEventListener('resize', resize)
+    ro?.disconnect()
+    ro = null
     chart?.dispose()
     chart = null
+    chartEl = null
   })
-  watch([...deps, isDarkTheme], render, { deep: true })
+  watch([...deps, isDarkTheme], render, { deep: true, flush: 'post' })
 
   return { host, resize }
 }

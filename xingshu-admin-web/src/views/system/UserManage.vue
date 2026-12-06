@@ -5,7 +5,7 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Search } from '@element-plus/icons-vue'
+import { Search } from '@/components/icons'
 import { systemApi } from '@/api/system'
 import { useAuthStore } from '@/stores/auth'
 import { useTableHeight } from '@/composables/tableHeight'

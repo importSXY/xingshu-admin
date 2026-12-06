@@ -6,6 +6,7 @@
  */
 import { computed } from 'vue'
 import type { Component } from 'vue'
+import { CaretBottom, CaretTop } from '@/components/icons'
 
 const props = withDefaults(
   defineProps<{
@@ -68,7 +69,8 @@ const sparkArea = computed(() =>
     <div class="metric-value-row">
       <p class="metric-value mono">{{ value }}</p>
       <span v-if="delta !== null" class="metric-delta mono" :class="delta >= 0 ? 'up' : 'down'">
-        {{ delta >= 0 ? '▲' : '▼' }} {{ delta >= 0 ? '+' : '' }}{{ Number(delta).toFixed(1) }}%
+        <el-icon class="delta-arrow"><CaretTop v-if="delta >= 0" /><CaretBottom v-else /></el-icon>
+        {{ delta >= 0 ? '+' : '' }}{{ Number(delta).toFixed(1) }}%
       </span>
     </div>
     <p v-if="sub" class="metric-sub" :class="subTone !== 'default' ? `text-${subTone}` : ''">{{ sub }}</p>
@@ -91,16 +93,12 @@ const sparkArea = computed(() =>
   --tone-color: var(--text-tertiary);
   display: flex;
   flex-direction: column;
-  min-height: 144px;
+  min-height: 132px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-card);
-  padding: 24px;
-  box-shadow: var(--shadow-card);
-  transition:
-    border-color var(--duration-hover) var(--ease-out-expo),
-    box-shadow var(--duration-hover) var(--ease-out-expo),
-    transform var(--duration-hover) var(--ease-out-expo);
+  padding: var(--space-5);
+  transition: border-color var(--duration-hover) var(--ease-out-expo);
 }
 .tone-accent {
   --tone-color: var(--accent);
@@ -116,8 +114,6 @@ const sparkArea = computed(() =>
 }
 .metric-card:hover {
   border-color: color-mix(in oklch, var(--tone-color) 45%, var(--border-default));
-  box-shadow: var(--shadow-card-hover);
-  transform: translateY(-2px);
 }
 .metric-head {
   display: flex;
@@ -129,33 +125,29 @@ const sparkArea = computed(() =>
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-control);
   flex: 0 0 auto;
   margin-right: var(--space-1);
   background: var(--bg-subtle);
   color: var(--text-secondary);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 55%);
-}
-html.dark .metric-icon {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
 }
 .metric-icon.icon-accent {
   background: color-mix(in oklch, var(--accent) 12%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .metric-icon.icon-success {
   background: color-mix(in oklch, var(--success) 14%, transparent);
-  color: var(--success);
+  color: var(--success-text);
 }
 .metric-icon.icon-warning {
   background: color-mix(in oklch, var(--warning) 14%, transparent);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 .metric-icon.icon-danger {
   background: color-mix(in oklch, var(--danger) 12%, transparent);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .metric-label {
   margin: 0;
@@ -201,31 +193,37 @@ html.dark .metric-icon {
 }
 /* 语义色数字：建议仅异常时启用（default 保持中性黑） */
 .tone-accent .metric-value {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .tone-success .metric-value {
-  color: var(--success);
+  color: var(--success-text);
 }
 .tone-warning .metric-value {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 .tone-danger .metric-value {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 /* 环比小药丸 */
 .metric-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-size: var(--text-xs);
   line-height: 1;
   padding: 3px 7px;
   border-radius: var(--radius-pill);
   white-space: nowrap;
 }
+.delta-arrow {
+  font-size: var(--text-xs);
+}
 .metric-delta.up {
-  color: var(--success);
+  color: var(--success-text);
   background: color-mix(in oklch, var(--success) 12%, transparent);
 }
 .metric-delta.down {
-  color: var(--danger);
+  color: var(--danger-text);
   background: color-mix(in oklch, var(--danger) 12%, transparent);
 }
 .metric-sub {
@@ -245,16 +243,16 @@ html.dark .metric-icon {
   padding-top: var(--space-3);
 }
 .spark-accent {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .spark-success {
-  color: var(--success);
+  color: var(--success-text);
 }
 .spark-warning {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 .spark-danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .spark-line {
   fill: none;

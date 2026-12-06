@@ -5,7 +5,7 @@
  */
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Plus } from '@element-plus/icons-vue'
+import { Delete, Edit, Plus } from '@/components/icons'
 import { confirmByName } from '@/composables/operation'
 import { systemApi } from '@/api/system'
 import { monitorApi } from '@/api/monitor'

@@ -40,8 +40,8 @@ body {
   font-feature-settings: 'tnum'; /* 数字等宽，表格纵向对齐 */
   /* 明暗主题切换平滑过渡（仅顶层，成本可控） */
   transition:
-    background-color var(--duration-base) var(--ease-out-expo),
-    color var(--duration-base) var(--ease-out-expo);
+    background-color var(--duration-page) var(--ease-out-expo),
+    color var(--duration-page) var(--ease-out-expo);
 }
 
 code,
@@ -51,12 +51,12 @@ pre,
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: none;
   transition: color var(--duration-hover) var(--ease-out-expo);
 }
 a:hover {
-  color: var(--accent-hover);
+  color: var(--accent-text-hover);
 }
 
 /* ===== 全局 focus-visible 2px accent 环（§4.9） ===== */
@@ -135,9 +135,11 @@ a:hover {
 }
 
 /* ===== 页面三段式骨架（§4.4） ===== */
+/* 页面留白统一走 --page-pad：窄屏只改一处，吸顶头部（负 margin）自动跟随 */
 .page {
-  padding: var(--space-8);
-  max-width: calc(var(--content-max-width) + var(--space-8) * 2);
+  --page-pad: var(--space-6);
+  padding: var(--page-pad);
+  max-width: calc(var(--content-max-width) + var(--page-pad) * 2);
   margin: 0 auto;
 }
 .page-header {
@@ -145,26 +147,27 @@ a:hover {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--space-5);
 }
 .page-title {
   font-size: var(--text-2xl);
   font-weight: 700;
-  line-height: 1.28;
-  letter-spacing: -0.01em;
+  line-height: 1.18;
+  letter-spacing: -0.022em;
   margin: 0;
 }
 .page-desc {
-  margin: var(--space-2) 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--text-secondary);
   font-size: var(--text-sm);
 }
+/* 筛选区：以发丝线起头，与页头共同构成"页面横轴"，不再靠卡片包住 */
 .page-filter {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-4) 0;
+  padding: var(--space-3) 0;
   border-top: 1px solid var(--border-default);
   margin-bottom: var(--space-4);
 }
@@ -174,29 +177,34 @@ a:hover {
   position: sticky;
   top: 0;
   z-index: 20;
-  margin: calc(-1 * var(--space-8)) 0 0;
-  padding: var(--space-8) 0 var(--space-4);
+  margin: calc(-1 * var(--page-pad, var(--space-8))) 0 0;
+  padding: var(--page-pad, var(--space-8)) 0 var(--space-4);
   background: var(--bg-canvas);
 }
 .sticky-head .page-filter {
   margin-bottom: 0; /* 间隙改由容器内边距承担，避免透明缝漏出滚动内容 */
 }
 
-/* ===== 通用辅助 ===== */
+/* ===== 通用辅助 =====
+ * 语义色文字统一走 -text 变体：--danger/--success/--warning 是填充色，
+ * 直接当文字用在白底/浅底上只有 1.95–4.22:1。 */
 .text-secondary {
   color: var(--text-secondary);
 }
 .text-tertiary {
   color: var(--text-tertiary);
 }
+.text-accent {
+  color: var(--accent-text);
+}
 .text-danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .text-success {
-  color: var(--success);
+  color: var(--success-text);
 }
 .text-warning {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 .empty-value {
   color: var(--text-tertiary);
@@ -234,4 +242,67 @@ a:hover {
 }
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* ===== 断点（三档，全站唯一出处） =====
+ * 1280：侧栏自动折叠（AppLayout 用 matchMedia 同步）
+ * 1024：页面留白收紧，卡片/表格内边距降级
+ * 720 ：单列为主，页标题降一级 */
+@media (max-width: 1024px) {
+  .page {
+    --page-pad: var(--space-6);
+  }
+  .page-header {
+    margin-bottom: var(--space-4);
+  }
+}
+@media (max-width: 720px) {
+  .page {
+    --page-pad: var(--space-4);
+  }
+  .page-title {
+    font-size: var(--text-xl);
+  }
+  .page-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .page-filter {
+    gap: var(--space-2);
+  }
+}
+
+/* 仅供读屏的文本 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 骨架块：列表首屏用，避免 v-loading 灰罩造成的布局跳动 */
+.skeleton-bar {
+  height: 12px;
+  border-radius: var(--radius-control);
+  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-canvas) 50%, var(--bg-subtle) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s linear infinite;
+}
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-bar {
+    animation: none;
+  }
 }

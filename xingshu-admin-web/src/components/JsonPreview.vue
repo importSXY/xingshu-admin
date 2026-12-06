@@ -3,7 +3,7 @@
  * JSON 实时预览（§3.2 工具编辑器右栏）：Monaco 只读 + 校验结果列表（可点击跳转分区）
  */
 import { computed } from 'vue'
-import { CircleCheckFilled, CircleCloseFilled, WarningFilled } from '@element-plus/icons-vue'
+import { CircleCheckFilled, CircleCloseFilled, WarningFilled } from '@/components/icons'
 import type { LintIssue } from '@/types'
 import MonacoEditor from './MonacoEditor.vue'
 
@@ -73,19 +73,19 @@ const warnings = computed(() => (props.issues ?? []).filter((i) => i.severity ==
   font-size: var(--text-sm);
 }
 .status-ok {
-  color: var(--success);
+  color: var(--success-text);
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 .status-err {
-  color: var(--danger);
+  color: var(--danger-text);
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 .status-warn {
-  color: var(--warning);
+  color: var(--warning-text);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -100,6 +100,6 @@ const warnings = computed(() => (props.issues ?? []).filter((i) => i.severity ==
   line-height: 1.8;
 }
 .issue-group li:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 </style>

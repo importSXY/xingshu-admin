@@ -46,7 +46,7 @@ withDefaults(
 .empty-state.compact .empty-tray {
   width: 56px;
   height: 56px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   margin-bottom: var(--space-3);
 }
 .empty-state.compact .empty-icon {
@@ -60,14 +60,10 @@ withDefaults(
   justify-content: center;
   width: 72px;
   height: 72px;
-  border-radius: 18px;
+  border-radius: var(--radius-dialog);
   margin-bottom: var(--space-4);
   background: var(--bg-subtle);
   border: 1px solid var(--border-default);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 55%);
-}
-html.dark .empty-tray {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
 }
 .empty-icon {
   width: 38px;

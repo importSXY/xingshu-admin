@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /**
  * 状态徽章（§4.5 七态）：草稿 / 已发布 / 已生效 / 生效中 / 已下线 / 仅调试 / 失败
- * 状态不只靠颜色，徽章必带文字或图标（§4.9）。
+ * 状态不只靠颜色，徽章必带文字或图标（§4.9）：
+ * 图标统一走 Element Plus 图标集，不用 ◌ / ⚠ 等字符（后者在部分平台会被渲染成彩色 emoji）。
  */
 import { computed } from 'vue'
+import { Loading, Warning } from '@/components/icons'
 
 export type BadgeStatus =
   | 'draft'
@@ -50,9 +52,9 @@ const label = computed(() =>
 
 <template>
   <span class="status-badge" :class="`is-${conf.kind}`">
-    <i v-if="conf.spin" class="badge-icon spin">◌</i>
+    <el-icon v-if="conf.spin" class="badge-icon is-spinning"><Loading /></el-icon>
     <i v-else-if="conf.dot" class="badge-dot"></i>
-    <i v-else-if="status === 'direct'" class="badge-icon">⚠</i>
+    <el-icon v-else-if="status === 'direct'" class="badge-icon"><Warning /></el-icon>
     {{ label }}
   </span>
 </template>
@@ -77,8 +79,10 @@ const label = computed(() =>
   background: currentColor;
 }
 .badge-icon {
-  font-style: normal;
-  font-size: 11px;
+  font-size: 12px;
+}
+.badge-icon.is-spinning {
+  animation: spin 1s linear infinite;
 }
 
 .is-neutral {
@@ -91,19 +95,19 @@ const label = computed(() =>
   background: transparent;
 }
 .is-accent {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-subtle);
 }
 .is-success {
-  color: var(--success);
+  color: var(--success-text);
   background: var(--success-subtle);
 }
 .is-warning {
-  color: var(--warning);
+  color: var(--warning-text);
   background: var(--warning-subtle);
 }
 .is-danger {
-  color: var(--danger);
+  color: var(--danger-text);
   background: var(--danger-subtle);
 }
 </style>

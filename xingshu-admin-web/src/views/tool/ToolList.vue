@@ -6,13 +6,14 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Delete, Edit, Plus, Search } from '@element-plus/icons-vue'
+import { Delete, Edit, Plus, Search } from '@/components/icons'
 import { serviceApi } from '@/api/service'
 import { toolApi, fromFlatModel } from '@/api/tool'
 import { confirmByName } from '@/composables/operation'
 import { useTableHeight } from '@/composables/tableHeight'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { display } from '@/utils/format'
 import type { ServiceListItem, ToolDefinition } from '@/types'
 
@@ -165,7 +166,8 @@ async function onDelete(row: ToolRow) {
       </div>
     </div>
 
-    <el-table v-loading="loading" :data="paged" :height="tableHeight">
+    <TableSkeleton v-if="loading && !rows.length" :rows="8" :columns="7" />
+    <el-table v-else v-loading="loading" :data="paged" :height="tableHeight">
       <el-table-column label="工具名" min-width="210">
         <template #default="{ row }">
           <a class="tool-name mono" @click="goEditor(row)">{{ row.name }}</a>
@@ -234,13 +236,13 @@ async function onDelete(row: ToolRow) {
 }
 /* 工具名=主标识：深文字色立主体，hover 才显可点（蓝只留给功能态） */
 .tool-name {
-  color: var(--text-strong);
+  color: var(--text-primary);
   font-weight: 500;
   cursor: pointer;
   transition: color var(--duration-hover) var(--ease-out-expo);
 }
 .tool-name:hover {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -265,6 +267,6 @@ async function onDelete(row: ToolRow) {
 }
 .svc-chip:hover {
   background: var(--accent-subtle);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 </style>

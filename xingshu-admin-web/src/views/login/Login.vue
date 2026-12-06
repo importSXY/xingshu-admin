@@ -6,12 +6,16 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { Lock, User } from '@element-plus/icons-vue'
+import { Lock, Moon, Sunny, User } from '@/components/icons'
 import { useAuthStore } from '@/stores/auth'
+import { useTheme } from '@/composables/theme'
 import { consumeRedirectTarget, redirectToSso } from '@/utils/sso'
+import BrandMark from '@/components/BrandMark.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
+/* 登录页在 AppLayout 之外，此前拿不到主题切换；现在与主框架共用同一份状态 */
+const { isDark, toggleTheme } = useTheme()
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
@@ -62,6 +66,16 @@ async function onSubmit() {
 
 <template>
   <div class="login-page">
+    <button
+      type="button"
+      class="theme-toggle"
+      :aria-label="isDark ? '切换到亮色主题' : '切换到暗色主题'"
+      :aria-pressed="isDark"
+      @click="toggleTheme()"
+    >
+      <el-icon><Sunny v-if="isDark" /><Moon v-else /></el-icon>
+    </button>
+
     <div v-if="checking" class="checking">
       <el-icon class="is-loading" :size="26"><Lock /></el-icon>
       <p>正在确认登录方式…</p>
@@ -69,7 +83,7 @@ async function onSubmit() {
 
     <el-card v-else class="login-card" shadow="never">
       <div class="brand">
-        <div class="brand-mark">星</div>
+        <div class="brand-logo"><BrandMark :size="44" /></div>
         <h1>星枢 MCP 网关控制台</h1>
         <p>MCP Service Registry &amp; Governance Console</p>
       </div>
@@ -95,12 +109,39 @@ async function onSubmit() {
 
 <style scoped>
 .login-page {
+  position: relative;
   height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: var(--space-4);
   background: var(--bg-canvas);
   color: var(--text-secondary);
+}
+/* 登录页自带主题开关：暗色用户在不登录的情况下也能切回亮色 */
+.theme-toggle {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  font-size: 17px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  transition:
+    background var(--duration-hover) var(--ease-out-expo),
+    color var(--duration-hover) var(--ease-out-expo);
+}
+.theme-toggle:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
 }
 
 .checking {
@@ -112,7 +153,7 @@ async function onSubmit() {
 }
 
 .login-card {
-  width: 380px;
+  width: min(380px, 100%);
   border-radius: var(--radius-card);
   border: 1px solid var(--border-default);
   box-shadow: var(--shadow-card);
@@ -123,18 +164,10 @@ async function onSubmit() {
   margin-bottom: var(--space-5);
 }
 
-.brand-mark {
-  width: 44px;
-  height: 44px;
-  margin: 0 auto var(--space-3);
+.brand-logo {
   display: flex;
-  align-items: center;
   justify-content: center;
-  border-radius: var(--radius-control);
-  background: var(--el-color-primary);
-  color: #fff;
-  font-size: var(--text-lg);
-  font-weight: 600;
+  margin-bottom: var(--space-3);
 }
 
 .brand h1 {

@@ -11,12 +11,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Search, WarningFilled, CircleCheckFilled, Folder, Plus, Edit, Delete } from '@element-plus/icons-vue'
+import { Search, WarningFilled, CircleCheckFilled, Folder, Plus, Edit, Delete, Link } from '@/components/icons'
 import { yapiApi } from '@/api/yapi'
 import { serviceApi } from '@/api/service'
 import { confirmByName } from '@/composables/operation'
 import { useAuthStore } from '@/stores/auth'
-import { timeText } from '@/utils/format'
+import { formatDateTime, relativeTime } from '@/utils/format'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -399,13 +399,19 @@ function parseFailed(s: string): { name: string; reason: string } {
       <div class="pick-toolbar">
         <span class="pick-hint">点击来源行，开始导入该来源下的接口</span>
       </div>
+      <!-- 列宽合计必须 ≤ 内容区宽度，否则 Element 会把最右的操作列挤出可视区（按钮被裁切）。
+           地址不再单独占一列：30+ 字符的 URL 和名称抢同一行，谁都不够用，
+           改成名称下方一行小字，一行读一个来源，也顺带把 6 列压到 5 列。 -->
       <el-table :data="projects" @row-click="(row: YapiProject) => chooseProject(row.id)" class="clickable">
-        <el-table-column label="来源" min-width="180">
+        <el-table-column label="来源" min-width="380">
           <template #default="{ row }">
-            <span class="proj-name">
+            <div class="src-cell">
               <el-icon class="proj-icon"><Folder /></el-icon>
-              {{ row.name }}
-            </span>
+              <div class="src-main">
+                <span class="proj-name">{{ row.name }}</span>
+                <span class="src-addr mono" :title="sourceAddress(row)">{{ sourceAddress(row) }}</span>
+              </div>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="类型" width="150">
@@ -413,21 +419,21 @@ function parseFailed(s: string): { name: string; reason: string } {
             <el-tag size="small" effect="plain">{{ sourceLabel(row.sourceType) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="地址" min-width="240">
-          <template #default="{ row }"><span class="mono text-secondary">{{ sourceAddress(row) }}</span></template>
-        </el-table-column>
-        <el-table-column label="凭证" min-width="120">
+        <el-table-column label="凭证" width="96">
           <template #default="{ row }">
             <span class="text-tertiary" style="font-size: var(--text-sm)">{{ row.tokenMask || '未配置' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="创建时间" width="140">
+        <!-- 这里只留相对时间（5 小时前），完整时刻放 title：两段拼起来 180px 也放不下，会折行 -->
+        <el-table-column label="创建时间" width="120">
           <template #default="{ row }">
-            <span class="text-tertiary" style="font-size: var(--text-sm)">{{ timeText(row.createdAt) }}</span>
+            <span class="text-tertiary" style="font-size: var(--text-sm)" :title="formatDateTime(row.createdAt)">
+              {{ relativeTime(row.createdAt) }}
+            </span>
           </template>
         </el-table-column>
         <!-- 行点击即选择，操作列只留来源维护 -->
-        <el-table-column label="操作" width="90" align="right" class-name="op-col">
+        <el-table-column label="操作" width="90" class-name="op-col">
           <template #default="{ row }">
             <el-button v-if="canManageProject(row)" text size="small" class="op-btn" :icon="Edit" title="编辑" aria-label="编辑" @click.stop="openProjectDialog(row)" />
             <el-button v-if="canManageProject(row)" text size="small" class="op-btn op-btn--danger" :icon="Delete" title="删除" aria-label="删除" @click.stop="removeProject(row)" />
@@ -441,50 +447,70 @@ function parseFailed(s: string): { name: string; reason: string } {
       </el-table>
 
       <!-- 来源添加/编辑弹窗 -->
-      <el-dialog v-model="projectDialogVisible" :title="editingProject ? '编辑接口来源' : '添加接口来源'" width="580px">
-        <el-form label-position="top">
-          <el-form-item label="来源类型" required>
-            <el-radio-group v-model="projectForm.sourceType" :disabled="!!editingProject">
-              <el-radio-button v-for="t in SOURCE_TYPES" :key="t.value" :value="t.value">{{ t.label }}</el-radio-button>
-            </el-radio-group>
-            <p class="form-tip">{{ SOURCE_TYPES.find((t) => t.value === projectForm.sourceType)?.hint }}</p>
-          </el-form-item>
-          <el-form-item label="来源名称" required>
-            <el-input v-model="projectForm.name" placeholder="订单中心" />
-          </el-form-item>
+      <el-dialog v-model="projectDialogVisible" class="source-dialog" width="560px" align-center>
+        <template #header>
+          <div class="dlg-head">
+            <p class="dlg-head__title">{{ editingProject ? '编辑接口来源' : '添加接口来源' }}</p>
+            <p class="dlg-head__sub">配置后可在导入向导第一步选择该来源抓取接口</p>
+          </div>
+        </template>
 
-          <template v-if="projectForm.sourceType === 'YAPI'">
-            <el-form-item label="YApi 地址" required>
-              <el-input v-model="projectForm.baseUrl" placeholder="https://yapi.example.com" class="mono-input" />
+        <el-form label-position="top" class="source-form">
+          <!-- 组一：来源身份 -->
+          <div class="form-block">
+            <el-form-item label="来源类型" required>
+              <el-radio-group v-model="projectForm.sourceType" :disabled="!!editingProject" class="type-switch">
+                <el-radio-button v-for="t in SOURCE_TYPES" :key="t.value" :value="t.value">{{ t.label }}</el-radio-button>
+              </el-radio-group>
+              <p class="form-tip">
+                {{ editingProject ? '来源类型创建后不可修改' : SOURCE_TYPES.find((t) => t.value === projectForm.sourceType)?.hint }}
+              </p>
             </el-form-item>
-            <el-form-item :label="editingProject ? '项目 token（留空表示不修改）' : '项目 token'" :required="!editingProject">
-              <el-input v-model="projectForm.credential" :placeholder="editingProject ? '留空保持原 token' : 'YApi 项目设置页的 token'" class="mono-input" show-password />
-              <p class="form-tip">保存前会自动调用 YApi 校验 token，并以 AES 加密存储</p>
+            <el-form-item label="来源名称" required>
+              <el-input v-model="projectForm.name" placeholder="例如：订单中心" maxlength="40" />
             </el-form-item>
-          </template>
+          </div>
 
-          <template v-else>
-            <el-form-item label="OpenAPI 文档地址" required>
-              <el-input v-model="projectForm.specUrl" placeholder="https://api.example.com/v3/api-docs" class="mono-input" />
-              <p class="form-tip">支持 Swagger 2.0 / OpenAPI 3.x 的 JSON 或 YAML，例如 Knife4j、springdoc、Apifox 导出的地址</p>
-            </el-form-item>
-            <el-form-item label="目标服务地址（选填）">
-              <el-input v-model="projectForm.baseUrl" placeholder="https://api.example.com" class="mono-input" />
-              <p class="form-tip">仅用于记录接口归属服务，导入后的调用地址由 MCP 服务自身的代理根域名决定</p>
-            </el-form-item>
-            <el-form-item label="鉴权头名称（选填）">
-              <el-input v-model="projectForm.authHeader" placeholder="Authorization，留空则不加鉴权头" class="mono-input" />
-            </el-form-item>
-            <el-form-item :label="editingProject ? '鉴权值（留空表示不修改）' : '鉴权值（选填）'">
-              <el-input v-model="projectForm.credential" placeholder="Bearer xxx 或 API Key" class="mono-input" show-password />
-              <p class="form-tip">文档需要鉴权时填写，将以 AES 加密存储</p>
-            </el-form-item>
-          </template>
+          <!-- 组二：连接与凭证 -->
+          <div class="form-block">
+            <template v-if="projectForm.sourceType === 'YAPI'">
+              <el-form-item label="YApi 地址" required>
+                <el-input v-model="projectForm.baseUrl" placeholder="https://yapi.example.com" class="mono-input" />
+              </el-form-item>
+              <el-form-item :label="editingProject ? '项目 token（留空表示不修改）' : '项目 token'" :required="!editingProject">
+                <el-input v-model="projectForm.credential" :placeholder="editingProject ? '留空保持原 token' : 'YApi 项目设置页的 token'" class="mono-input" show-password />
+                <p class="form-tip">保存前会自动调用 YApi 校验 token，并以 AES 加密存储</p>
+              </el-form-item>
+            </template>
+
+            <template v-else>
+              <el-form-item label="OpenAPI 文档地址" required>
+                <el-input v-model="projectForm.specUrl" placeholder="https://api.example.com/v3/api-docs" class="mono-input" />
+                <p class="form-tip">支持 Swagger 2.0 / OpenAPI 3.x 的 JSON 或 YAML，例如 Knife4j、springdoc、Apifox 导出的地址</p>
+              </el-form-item>
+              <el-form-item label="目标服务地址（选填）">
+                <el-input v-model="projectForm.baseUrl" placeholder="https://api.example.com" class="mono-input" />
+                <p class="form-tip">仅用于记录接口归属服务，导入后的调用地址由 MCP 服务自身的代理根域名决定</p>
+              </el-form-item>
+              <el-form-item label="鉴权头名称（选填）">
+                <el-input v-model="projectForm.authHeader" placeholder="Authorization，留空则不加鉴权头" class="mono-input" />
+              </el-form-item>
+              <el-form-item :label="editingProject ? '鉴权值（留空表示不修改）' : '鉴权值（选填）'">
+                <el-input v-model="projectForm.credential" placeholder="Bearer xxx 或 API Key" class="mono-input" show-password />
+                <p class="form-tip">文档需要鉴权时填写，将以 AES 加密存储</p>
+              </el-form-item>
+            </template>
+          </div>
         </el-form>
+
         <template #footer>
-          <el-button :loading="testingProject" @click="testProject">测试连接</el-button>
-          <el-button @click="projectDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="savingProject" @click="saveProject">{{ editingProject ? '保存修改' : '添加来源' }}</el-button>
+          <div class="dlg-foot">
+            <el-button :icon="Link" :loading="testingProject" @click="testProject">测试连接</el-button>
+            <div class="dlg-foot__main">
+              <el-button @click="projectDialogVisible = false">取消</el-button>
+              <el-button type="primary" :loading="savingProject" @click="saveProject">{{ editingProject ? '保存修改' : '添加来源' }}</el-button>
+            </div>
+          </div>
         </template>
       </el-dialog>
     </div>
@@ -650,8 +676,9 @@ function parseFailed(s: string): { name: string; reason: string } {
 </template>
 
 <style scoped>
+/* 步骤条与第一步表格同宽：宽度一致才能在视觉上作为同一条纵向轴 */
 .steps {
-  max-width: 900px;
+  max-width: 960px;
   margin: 0 auto var(--space-6);
 }
 .step-body {
@@ -661,8 +688,10 @@ function parseFailed(s: string): { name: string; reason: string } {
   max-width: 720px;
   margin: 0 auto;
 }
+/* 960 = 来源 380 + 类型 150 + 凭证 96 + 时间 160 + 操作 90 的余量起点，
+ * 低于这个宽度列就挤不下，最右的操作按钮会被裁掉 */
 .step-body.centered {
-  max-width: 880px;
+  max-width: 960px;
   margin: 0 auto;
 }
 .pick-toolbar {
@@ -678,14 +707,34 @@ function parseFailed(s: string): { name: string; reason: string } {
 :deep(.op-col) .cell {
   white-space: nowrap;
 }
-.proj-name {
-  display: inline-flex;
-  align-items: center;
+/* 来源列两行：图标做整行的锚点，名称与地址在它右侧成一列，两者的左边缘才对得齐 */
+.src-cell {
+  display: flex;
+  align-items: flex-start;
   gap: var(--space-2);
+  min-width: 0;
+}
+.src-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.proj-name {
   font-weight: 500;
+  line-height: 1.4;
 }
 .proj-icon {
+  margin-top: 3px;
   color: var(--text-tertiary);
+}
+.src-addr {
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .two-col {
   display: grid;
@@ -717,13 +766,13 @@ function parseFailed(s: string): { name: string; reason: string } {
 }
 .tree-item.active {
   background: var(--accent-subtle);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .tree-child {
   color: var(--text-tertiary);
 }
 .tree-child.active {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .iface-toolbar {
   display: flex;
@@ -735,7 +784,7 @@ function parseFailed(s: string): { name: string; reason: string } {
   cursor: pointer;
 }
 .warn-text {
-  color: var(--warning);
+  color: var(--warning-text);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -754,5 +803,84 @@ function parseFailed(s: string): { name: string; reason: string } {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* ===== 接口来源弹窗：标题区 / 表单分组 / 底部主次 =====
+ * 弹窗外壳（header/body/footer 的内边距与分隔线）在 styles/element.scss，
+ * 那里才能命中 teleport 到 body 的 .el-dialog 内部结构。 */
+.dlg-head__title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+.dlg-head__sub {
+  margin: 3px 0 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+/* 两组字段之间用发丝线断开：类型/名称是一组，地址/凭证是另一组。
+ * 没有这条线时四个字段等距堆叠，读起来是一张 4 行的长表。 */
+.form-block + .form-block {
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border-default);
+}
+.source-form :deep(.el-form-item) {
+  margin-bottom: var(--space-5);
+}
+.source-form :deep(.el-form-item:last-child) {
+  margin-bottom: 0;
+}
+.source-form :deep(.el-form-item__label) {
+  padding-bottom: 6px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+/* 顶部标签布局下 label 与控件更该贴紧，默认 8px 再加行高会浮开 */
+.source-form :deep(.el-form-item__content) {
+  line-height: 1.5;
+}
+/* 说明文字紧跟控件，但 4px 会黏在边框上 */
+.source-form .form-tip {
+  margin-top: 6px;
+}
+
+/* 分段选择器铺满整行：两个选项各占一半，右侧不留空白 */
+.type-switch {
+  display: flex;
+  width: 100%;
+}
+.type-switch :deep(.el-radio-button) {
+  flex: 1;
+}
+.type-switch :deep(.el-radio-button__inner) {
+  width: 100%;
+  height: 34px;
+  padding: 0 var(--space-4);
+  line-height: 32px;
+  font-size: var(--text-sm);
+}
+.type-switch :deep(.el-radio-button:first-child .el-radio-button__inner) {
+  border-radius: var(--radius-control) 0 0 var(--radius-control);
+}
+.type-switch :deep(.el-radio-button:last-child .el-radio-button__inner) {
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+}
+
+/* 底部：测试连接是辅助动作，靠左单独站；确认类按钮成组靠右 */
+.dlg-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dlg-foot__main {
+  display: flex;
+  align-items: center;
 }
 </style>
