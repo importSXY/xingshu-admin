@@ -1,0 +1,13 @@
+target/
+build/
+.idea/
+.vscode/
+.git/
+.gitignore
+*.iml
+*.log
+*.md
+.env
+.env.*
+Dockerfile
+.dockerignore

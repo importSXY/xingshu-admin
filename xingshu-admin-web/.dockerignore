@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.pnpm-store/
+.idea/
+.vscode/
+.git/
+.gitignore
+*.log
+*.md
+.env
+.env.local
+.env.*.local
+Dockerfile
+.dockerignore

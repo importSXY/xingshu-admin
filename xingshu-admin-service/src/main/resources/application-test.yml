@@ -25,3 +25,11 @@ xingshu:
     password: ${NACOS_PASSWORD:nacos}
   gateway:
     internal-token: ${GATEWAY_INTERNAL_TOKEN:dev-internal-token}
+  # test profile 也需可独立启动：沿用 dev 弱值，SecurityStartupGuard 会打印告警
+  jwt:
+    secret: ${JWT_SECRET:dev-only-insecure-jwt-secret-please-override-32bytes}
+  auth:
+    bootstrap:
+      password: ${BOOTSTRAP_ADMIN_PASSWORD:admin123456}
+  yapi:
+    aes-key: ${YAPI_AES_KEY:dev-only-insecure-yapi-aes-key}

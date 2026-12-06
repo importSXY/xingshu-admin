@@ -58,7 +58,8 @@ public class CommonConfig {
         config.setExposedHeaders(List.of("X-Refresh-Token"));
         config.setAllowCredentials(true);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/**", config);
+        // 只为业务 API 开启跨域：/actuator、/error 等非 API 路径不参与 CORS
+        source.registerCorsConfiguration("/api/**", config);
         return source;
     }
 

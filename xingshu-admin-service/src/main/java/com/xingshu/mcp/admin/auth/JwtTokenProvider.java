@@ -27,9 +27,16 @@ public class JwtTokenProvider {
     private final Duration ttl;
 
     public JwtTokenProvider(JwtProperties props) {
-        byte[] secretBytes = props.getSecret().getBytes(StandardCharsets.UTF_8);
+        String secret = props.getSecret();
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException(
+                    "xingshu.jwt.secret 未配置：本地开发请使用 dev profile（默认），"
+                            + "生产环境请注入 JWT_SECRET（openssl rand -base64 32）");
+        }
+        byte[] secretBytes = secret.getBytes(StandardCharsets.UTF_8);
         if (secretBytes.length < 32) {
-            throw new IllegalStateException("xingshu.jwt.secret 长度不足 32 字节，无法满足 HS256 安全要求");
+            throw new IllegalStateException(
+                    "xingshu.jwt.secret 长度不足 32 字节，无法满足 HS256 安全要求（请注入 >=32 字节的 JWT_SECRET）");
         }
         this.key = Keys.hmacShaKeyFor(secretBytes);
         this.ttl = Duration.ofHours(props.getTtlHours());

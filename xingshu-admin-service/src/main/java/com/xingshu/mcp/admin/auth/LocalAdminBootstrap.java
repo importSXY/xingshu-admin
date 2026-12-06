@@ -24,7 +24,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class LocalAdminBootstrap implements ApplicationRunner {
 
-    /** 与 application.yml 默认值保持一致，用于识别「仍在用默认密码」。 */
+    /** 与 application-dev.yml 保持一致的 dev 弱口令，用于识别「仍在用默认密码」。 */
     private static final String DEFAULT_PASSWORD = "admin123456";
 
     private final AuthProperties authProperties;
@@ -36,6 +36,11 @@ public class LocalAdminBootstrap implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         AuthProperties.Bootstrap cfg = authProperties.getBootstrap();
         if (authProperties.getMode() != AuthMode.LOCAL || !cfg.isEnabled()) {
+            return;
+        }
+        // 拒绝创建空口令管理员：宁可起不来，也不要留下一个无密码的 admin
+        if (cfg.getPassword() == null || cfg.getPassword().isBlank()) {
+            log.warn("引导管理员已启用但未提供密码（BOOTSTRAP_ADMIN_PASSWORD），已跳过自动创建");
             return;
         }
         try {

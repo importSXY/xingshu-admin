@@ -257,6 +257,99 @@ cd ../xingshu-admin-web
 pnpm build        # 产物在 dist/，交由 Nginx 同源反代
 ```
 
+### 6. Docker
+
+两个子模块各带一个 `Dockerfile`，构建上下文分别是各自目录。
+
+**后端**
+
+```bash
+cd xingshu-admin/xingshu-admin-service
+
+docker build -t xingshu/admin-service:1.0.0 .
+
+docker run -d --name admin-service \
+  -p 8081:8081 \
+  -e MYSQL_HOST=192.168.1.10 \
+  -e MYSQL_PASSWORD=secret \
+  -e JWT_SECRET="$(openssl rand -base64 32)" \
+  -e NACOS_SERVER_ADDR=http://192.168.1.10:8848 \
+  -e GATEWAY_INTERNAL_TOKEN=change-me \
+  xingshu/admin-service:1.0.0
+```
+
+**前端**（Nginx 托管 + `/api` 同源反代）
+
+```bash
+cd xingshu-admin/xingshu-admin-web
+
+docker build -t xingshu/admin-web:1.0.0 .
+
+docker run -d --name admin-web \
+  -p 8080:80 \
+  -e NGINX_BACKEND_UPSTREAM=admin-service:8081 \
+  xingshu/admin-web:1.0.0
+```
+
+部署在子路径时加构建参数：
+
+```bash
+docker build --build-arg VITE_BASE=/mcp-admin/ -t xingshu/admin-web:1.0.0 .
+```
+
+镜像约定：
+
+| 项 | 后端 | 前端 |
+|---|---|---|
+| 基础镜像 | `maven:3.9-eclipse-temurin-17` / `eclipse-temurin:17-jre-jammy` | `node:20-alpine` / `nginx:1.27-alpine` |
+| 端口 | `8081` | `80` |
+| 用户 | `app`（UID 10001，非 root） | nginx 默认 |
+| 健康检查 | `GET /api/v1/health` | `GET /` |
+
+> 数据库需在容器外先初始化（`sql/schema.sql` + `sql/data.sql`），镜像不包含自动建库。
+
+### 7. Docker Compose 一键栈
+
+`docker-compose.yml` 会拉起 **MySQL + 后端 + 前端**，并自动执行 `sql/` 下的建表与初始化脚本：
+
+```bash
+cp .env.compose.example .env
+docker compose up -d --build
+```
+
+启动后：
+
+| 入口 | 地址 |
+|---|---|
+| 管理界面 | http://localhost:8000 |
+| 后端 API | http://localhost:8081/api/v1/health |
+| MySQL | localhost:3306（库名 `xingshu`） |
+
+**本栈不内建 Nacos**——它是平台连接的外部基础设施。网络名为 `xingshu-net`，与网关仓库共用，因此默认按服务名访问：
+
+```yaml
+NACOS_SERVER_ADDR: http://nacos:8848
+```
+
+所以请**先启动网关仓库的栈**（它会创建 `xingshu-net` 与 `nacos` 服务）：
+
+```bash
+cd ../xingshu-gateway && docker compose up -d
+```
+
+Nacos 部署在别处时，改 `.env` 里的 `NACOS_SERVER_ADDR` 即可。
+
+> 两个栈共用同一张网络：单独 `docker compose down` 本栈时，Docker 因网络仍被占用而拒绝删除，不影响网关栈运行；但若把网关栈也停掉，记得重新 `up` 一次以恢复网络与 Nacos。
+
+**与 Nacos 相关的两项约定**
+
+| 变量 | 说明 |
+|---|---|
+| `MCP_GATEWAY_INTERNAL_TOKEN` | 必须与网关 `.env` 里的同名变量完全一致，否则 `/internal/gateway/**` 全部返回 401 |
+| `NACOS_AUTH_ENABLE` | 需与 Nacos 的鉴权开关一致。Nacos 关闭鉴权时这里也要设 `false`，否则后端仍会尝试带 Token 登录 |
+
+Nacos 3 官方镜像的强制参数（`NACOS_AUTH_TOKEN` / `NACOS_AUTH_IDENTITY_KEY` / `NACOS_AUTH_IDENTITY_VALUE`）、端口分工（8848 / 9848 / 8080 / 9080）以及首次启动的管理员密码初始化步骤，见网关仓库（`xingshu-gateway`）的 README「Docker Compose 一键栈」章节。
+
 ---
 
 ## 配置
@@ -471,6 +564,15 @@ erDiagram
 | **前端 token** | 全部 UI token 收敛在 `src/styles/tokens.css`，不改 Element Plus 源码 |
 
 ---
+
+## 安全默认值
+
+本项目采用 dev / prod 双 profile：
+
+- **dev（默认）**：内置弱口令/弱密钥以便一键体验，启动时打印醒目安全告警；
+- **prod**：`JWT_SECRET`、`GATEWAY_INTERNAL_TOKEN`、`YAPI_AES_KEY`、`MYSQL_PASSWORD`、`NACOS_PASSWORD`、`BOOTSTRAP_ADMIN_PASSWORD` 缺失或仍为默认值时**拒绝启动**；`AUTH_MODE=none` 与 CORS 通配 `*` 同样拒绝。
+
+生产部署请先阅读 [SECURITY.md](SECURITY.md)，设置 `SPRING_PROFILES_ACTIVE=prod` 并注入真实密钥。
 
 ## 许可证
 

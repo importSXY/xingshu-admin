@@ -1,6 +1,7 @@
 package com.xingshu.mcp.admin.monitor;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.xingshu.mcp.admin.common.ToolNameValidator;
 import com.xingshu.mcp.admin.monitor.InstanceSnapshotHolder.InstanceState;
 import com.xingshu.mcp.admin.monitor.InstanceSnapshotHolder.TimestampedMetrics;
 import com.xingshu.mcp.admin.monitor.model.MetricsRow;
@@ -190,7 +191,7 @@ public class MonitorService {
 
     /** 注册工具名 {service}_tools_{tool} → 服务名；格式不匹配返回 null。 */
     private static String serviceOf(String registeredName) {
-        int idx = registeredName.indexOf("_tools_");
+        int idx = registeredName.indexOf(ToolNameValidator.TOOLS_SEPARATOR);
         return idx > 0 ? registeredName.substring(0, idx) : null;
     }
 
@@ -224,7 +225,11 @@ public class MonitorService {
         return sum;
     }
 
-    /** 5 分钟粒度 QPS / 成功率序列（12 桶，升序）；serviceName 非 null 时仅统计该服务。 */
+    /**
+     * 5 分钟粒度调用次数 / QPS / 成功率序列（12 桶，升序）；serviceName 非 null 时仅统计该服务。
+     * <p>calls 是本桶的原始调用次数：qps = calls / 300 并四舍五入到两位小数，
+     * 低流量下（1 次调用 = 0.0033）会被抹成 0，前端据此判断"有没有流量"会误判。
+     */
     private List<Map<String, Object>> qpsSeries(List<GatewayInstance> instances, String serviceName) {
         long now = System.currentTimeMillis();
         long alignedEnd = (now / BUCKET_MS) * BUCKET_MS;
@@ -248,6 +253,7 @@ public class MonitorService {
         buckets.forEach((start, v) -> {
             Map<String, Object> point = new LinkedHashMap<>();
             point.put("time", HH_MM.format(Instant.ofEpochMilli(start)));
+            point.put("calls", v[0]);
             point.put("qps", round2(v[0] / (BUCKET_MS / 1000.0)));
             point.put("successRate", v[0] == 0 ? 100.0 : round2(v[1] * 100.0 / v[0]));
             series.add(point);

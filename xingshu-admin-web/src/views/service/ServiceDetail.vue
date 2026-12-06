@@ -6,7 +6,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, Plus, Refresh } from '@element-plus/icons-vue'
+import { CopyDocument, Plus, Refresh } from '@/components/icons'
 import { serviceApi } from '@/api/service'
 import { debugApi } from '@/api/debug'
 import { monitorApi } from '@/api/monitor'
@@ -15,7 +15,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { display, nextVersion, timeText, versionText } from '@/utils/format'
 import { confirmByName, showOpResult } from '@/composables/operation'
-import type { DebugTool, McpServiceDetail, ServiceConnection } from '@/types'
+import type { DebugTool, McpServiceDetail, ServiceConnection, ServiceMetrics } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -23,7 +23,6 @@ const name = computed(() => String(route.params.name ?? ''))
 
 const loading = ref(true)
 const detail = ref<McpServiceDetail | null>(null)
-const activeTab = ref('info')
 const loadError = ref('')
 
 async function load() {
@@ -128,6 +127,7 @@ onBeforeUnmount(stopTrack)
 
 onMounted(async () => {
   await load()
+  void loadMetrics()
   // 从工具编辑器「发布」跳转而来：自动开始工具级生效检测
   const t = route.query.trackTool
   if (typeof t === 'string' && t) startToolTrack(t)
@@ -155,6 +155,27 @@ const tools = computed(() => {
     enabled: spec.toolsMeta?.[t.name]?.enabled !== false
   }))
 })
+
+/* ================= 层级轴数据：服务 → 工具 → 调用 =================
+ * 指标只用于"这一页讲得通层级"，读不到就退化为「--」，不打断主流程。 */
+const metrics = ref<ServiceMetrics | null>(null)
+
+async function loadMetrics() {
+  try {
+    metrics.value = await monitorApi.service(name.value)
+  } catch {
+    metrics.value = null
+  }
+}
+
+/** 网关侧工具名形如 {service}_tools_{tool}，两种口径都要能匹配上 */
+function statOf(toolName: string) {
+  const list = metrics.value?.tools ?? []
+  return list.find((t) => t.toolName === toolName || t.toolName.endsWith(`_tools_${toolName}`))
+}
+
+const enabledCount = computed(() => tools.value.filter((t) => t.enabled).length)
+const callsKnown = computed(() => metrics.value !== null)
 
 /** 后端传输协议：优先取 endpoint data.transportProtocol，退化为 protocol 字段 */
 const endpointTransport = computed(() => {
@@ -235,8 +256,10 @@ async function loadConnection() {
   }
 }
 
-watch(activeTab, (tab) => {
-  if (tab === 'connect') loadConnection()
+/** 接入信息放在页面末段且默认收起：只为需要的人拉一次 */
+const connectOpen = ref(false)
+watch(connectOpen, (open) => {
+  if (open) loadConnection()
 })
 
 /** 通用 MCP 客户端配置（Claude Desktop / Cursor / Cline 等均可直接用 url + type） */
@@ -303,98 +326,150 @@ async function copyText(text: string, label: string) {
         </span>
       </div>
 
-      <el-tabs v-model="activeTab">
-        <!-- 注册信息 -->
-        <el-tab-pane label="注册信息" name="info">
-          <el-descriptions :column="2" border>
-            <el-descriptions-item label="服务名"><span class="mono">{{ detail.name }}</span></el-descriptions-item>
-            <el-descriptions-item label="协议类型"><span class="mono">{{ display(detail.frontProtocol) }}</span></el-descriptions-item>
-            <el-descriptions-item label="当前版本"><span class="mono">{{ currentVersion }}</span></el-descriptions-item>
-            <el-descriptions-item label="工具数">{{ display(tools.length) }}</el-descriptions-item>
-            <el-descriptions-item label="负责人">{{ display(detail.binding?.owner) }}</el-descriptions-item>
-            <el-descriptions-item label="网关分组">
-              <span class="mono">{{ detail.binding?.serverGroup || 'default' }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="状态">
-              <span :class="isOnline ? 'text-success' : 'text-tertiary'">{{ isOnline ? '● 在线' : '○ 未上线' }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="端点" :span="2">
-              <template v-if="detail.endpointSpec">
-                <span class="mono" v-if="detail.endpointSpec.type === 'REF'">
-                  REF · {{ detail.endpointSpec.data?.namespaceId || 'public' }} / {{ detail.endpointSpec.data?.groupName }} / {{ detail.endpointSpec.data?.serviceName }}
+      <div class="hier">
+        <!-- ① 服务：这条层级链的根 -->
+        <section class="hier-section">
+          <header class="hier-head">
+            <span class="hier-node is-root" aria-hidden="true"></span>
+            <h2 class="hier-title">服务</h2>
+            <span class="hier-meta">{{ display(detail.frontProtocol) }} · {{ detail.binding?.serverGroup || 'default' }} 分组</span>
+          </header>
+          <div class="hier-body">
+            <div class="kv">
+              <div class="kv-item">
+                <span class="kv-k">协议类型</span>
+                <span class="kv-v mono">{{ display(detail.frontProtocol) }}</span>
+              </div>
+              <div class="kv-item">
+                <span class="kv-k">当前版本</span>
+                <span class="kv-v mono">{{ currentVersion }}</span>
+              </div>
+              <div class="kv-item">
+                <span class="kv-k">负责人</span>
+                <span class="kv-v">{{ display(detail.binding?.owner) }}</span>
+              </div>
+              <div class="kv-item">
+                <span class="kv-k">网关分组</span>
+                <span class="kv-v mono">{{ detail.binding?.serverGroup || 'default' }}</span>
+              </div>
+              <div class="kv-item is-wide">
+                <span class="kv-k">端点</span>
+                <span class="kv-v">
+                  <template v-if="detail.endpointSpec">
+                    <span v-if="detail.endpointSpec.type === 'REF'" class="mono">
+                      REF · {{ detail.endpointSpec.data?.namespaceId || 'public' }} / {{ detail.endpointSpec.data?.groupName }} / {{ detail.endpointSpec.data?.serviceName }}
+                    </span>
+                    <span v-else class="mono">
+                      DIRECT · {{ detail.endpointSpec.data?.address }}:{{ detail.endpointSpec.data?.port }}
+                      <StatusBadge status="direct" style="margin-left: var(--space-2)" />
+                    </span>
+                    <span v-if="endpointTransport" class="kv-sub">
+                      传输协议 {{ endpointTransport.toUpperCase() }} · 导出路径 {{ detail.remoteServerConfig?.exportPath || '/mcp' }}
+                    </span>
+                  </template>
+                  <span v-else class="empty-value">--</span>
                 </span>
-                <span v-else class="mono">
-                  DIRECT · {{ detail.endpointSpec.data?.address }}:{{ detail.endpointSpec.data?.port }}
-                  <StatusBadge status="direct" style="margin-left: var(--space-2)" />
-                </span>
-                <span v-if="endpointTransport" class="text-tertiary" style="margin-left: var(--space-2)">
-                  传输协议 {{ endpointTransport.toUpperCase() }} · 导出路径 {{ detail.remoteServerConfig?.exportPath || '/mcp' }}
-                </span>
-              </template>
-              <span v-else class="empty-value">--</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="业务说明" :span="2">{{ display(detail.binding?.bizDesc) }}</el-descriptions-item>
-          </el-descriptions>
-        </el-tab-pane>
-
-        <!-- 版本列表 -->
-        <el-tab-pane label="版本列表" name="versions">
-          <el-table :data="versionRows" size="default">
-            <el-table-column label="版本号">
-              <template #default="{ row }">
-                <span class="mono">{{ row.version }}</span>
-                <el-tag v-if="row.isLatest" size="small" type="success" effect="plain" class="latest-tag">最新</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="发布时间" width="200">
-              <template #default="{ row }">{{ display(row.releaseDate) }}</template>
-            </el-table-column>
-            <el-table-column label="状态" width="160">
-              <template #default="{ row }">
-                <StatusBadge v-if="row.version === currentVersion" status="published" :version="row.version" />
-                <StatusBadge v-else status="offline" />
-              </template>
-            </el-table-column>
-            <template #empty>
-              <EmptyState title="暂无历史版本" />
-            </template>
-          </el-table>
-        </el-tab-pane>
-
-        <!-- 工具清单 -->
-        <el-tab-pane :label="`工具清单（${tools.length}）`" name="tools">
-          <div class="tools-toolbar">
-            <el-button v-perm="'developer'" type="primary" :icon="Plus" size="small" @click="router.push(`/service/${encodeURIComponent(name)}/tool/create`)">
-              创建工具
-            </el-button>
+              </div>
+              <div class="kv-item is-wide">
+                <span class="kv-k">业务说明</span>
+                <span class="kv-v">{{ display(detail.binding?.bizDesc) }}</span>
+              </div>
+            </div>
           </div>
-          <el-table :data="tools" @row-click="goTool">
-            <el-table-column label="工具名" min-width="200">
-              <template #default="{ row }">
-                <a class="mono">{{ row.name }}</a>
-              </template>
-            </el-table-column>
-            <el-table-column label="描述" min-width="240">
-              <template #default="{ row }"><span class="text-secondary">{{ display(row.description) }}</span></template>
-            </el-table-column>
-            <el-table-column label="状态" width="110">
-              <template #default="{ row }">
-                <StatusBadge v-if="row.enabled" status="published" />
-                <StatusBadge v-else status="offline" />
-              </template>
-            </el-table-column>
-            <template #empty>
-              <EmptyState title="还没有工具" desc="从 YApi 批量导入，或手动创建第一个。">
-                <el-button v-perm="'developer'" type="primary" @click="router.push('/yapi')">从 YApi 导入</el-button>
-                <el-button v-perm="'developer'" @click="router.push(`/service/${encodeURIComponent(name)}/tool/create`)">手动创建</el-button>
-              </EmptyState>
-            </template>
-          </el-table>
-        </el-tab-pane>
+        </section>
 
-        <!-- 客户端接入 -->
-        <el-tab-pane label="客户端接入" name="connect">
-          <div v-loading="connectionLoading" class="connect-pane">
+        <!-- ② 工具：服务承载的对象，带各自近 1 小时的调用量 -->
+        <section class="hier-section">
+          <header class="hier-head">
+            <span class="hier-node" aria-hidden="true"></span>
+            <h2 class="hier-title">工具</h2>
+            <span class="hier-meta">{{ tools.length }} 个 · {{ enabledCount }} 个已启用</span>
+            <div class="hier-actions">
+              <el-button
+                v-perm="'developer'"
+                size="small"
+                :icon="Plus"
+                @click="router.push(`/service/${encodeURIComponent(name)}/tool/create`)"
+              >
+                创建工具
+              </el-button>
+            </div>
+          </header>
+          <div class="hier-body">
+            <el-table :data="tools" @row-click="goTool">
+              <el-table-column label="工具名" min-width="200">
+                <template #default="{ row }">
+                  <a class="mono">{{ row.name }}</a>
+                </template>
+              </el-table-column>
+              <el-table-column label="描述" min-width="240">
+                <template #default="{ row }"><span class="text-secondary">{{ display(row.description) }}</span></template>
+              </el-table-column>
+              <el-table-column label="近 1 小时调用" width="130">
+                <template #default="{ row }">
+                  <span class="mono">{{ statOf(row.name)?.total ?? '--' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="状态" width="110">
+                <template #default="{ row }">
+                  <StatusBadge v-if="row.enabled" status="published" />
+                  <StatusBadge v-else status="offline" />
+                </template>
+              </el-table-column>
+              <template #empty>
+                <EmptyState title="还没有工具" desc="从 YApi 批量导入，或手动创建第一个。">
+                  <el-button v-perm="'developer'" type="primary" @click="router.push('/yapi')">从 YApi 导入</el-button>
+                  <el-button v-perm="'developer'" @click="router.push(`/service/${encodeURIComponent(name)}/tool/create`)">手动创建</el-button>
+                </EmptyState>
+              </template>
+            </el-table>
+          </div>
+        </section>
+
+        <!-- ③ 版本：服务的发布时间轴 -->
+        <section class="hier-section">
+          <header class="hier-head">
+            <span class="hier-node" aria-hidden="true"></span>
+            <h2 class="hier-title">版本</h2>
+            <span class="hier-meta">{{ versionRows.length }} 个历史版本</span>
+          </header>
+          <div class="hier-body">
+            <el-table :data="versionRows" size="default">
+              <el-table-column label="版本号">
+                <template #default="{ row }">
+                  <span class="mono">{{ row.version }}</span>
+                  <el-tag v-if="row.isLatest" size="small" type="success" effect="plain" class="latest-tag">最新</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="发布时间" width="200">
+                <template #default="{ row }">{{ display(row.releaseDate) }}</template>
+              </el-table-column>
+              <el-table-column label="状态" width="160">
+                <template #default="{ row }">
+                  <StatusBadge v-if="row.version === currentVersion" status="published" :version="row.version" />
+                  <StatusBadge v-else status="offline" />
+                </template>
+              </el-table-column>
+              <template #empty>
+                <EmptyState title="暂无历史版本" />
+              </template>
+            </el-table>
+          </div>
+        </section>
+
+        <!-- ④ 接入：末端动作，默认收起 -->
+        <section class="hier-section">
+          <header class="hier-head">
+            <span class="hier-node" aria-hidden="true"></span>
+            <h2 class="hier-title">客户端接入</h2>
+            <span class="hier-meta">MCP 客户端配置与网关地址</span>
+            <div class="hier-actions">
+              <el-button size="small" text @click="connectOpen = !connectOpen">
+                {{ connectOpen ? '收起' : '展开' }}
+              </el-button>
+            </div>
+          </header>
+          <div v-show="connectOpen" v-loading="connectionLoading" class="hier-body connect-pane">
             <el-alert
               v-if="connection && !connection.online"
               type="warning"
@@ -461,8 +536,8 @@ async function copyText(text: string, label: string) {
               </el-table>
             </template>
           </div>
-        </el-tab-pane>
-      </el-tabs>
+        </section>
+      </div>
     </template>
 
     <!-- 加载失败 / 服务不存在：避免整页空白 -->
@@ -481,20 +556,112 @@ async function copyText(text: string, label: string) {
 </template>
 
 <style scoped>
+/* 生效状态：一条状态行，不是一张卡 */
 .effective-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  margin-bottom: var(--space-6);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-card);
+  gap: var(--space-3);
+  padding: var(--space-2) 0 var(--space-3);
+  margin-bottom: var(--space-5);
+  border-bottom: 1px solid var(--border-default);
 }
-.tools-toolbar {
+
+/* ===== 纵向层级（C 档）=====
+ * 一根脊柱把「服务 → 工具 → 版本 → 接入」串成一条线：
+ * 层级关系由位置和那根线表达，不再靠四张并列卡片。 */
+.hier-section {
+  position: relative;
+  padding-left: var(--space-5);
+  padding-bottom: var(--space-6);
+}
+.hier-section::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-default);
+}
+/* 最后一节只留一小段线头，暗示"到此为止" */
+.hier-section:last-child::before {
+  bottom: auto;
+  height: 15px;
+}
+.hier-section:last-child {
+  padding-bottom: 0;
+}
+.hier-head {
+  position: relative;
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 22px;
   margin-bottom: var(--space-3);
+}
+.hier-node {
+  position: absolute;
+  left: calc(var(--space-5) * -1 - 3px);
+  top: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bg-canvas);
+  border: 1.5px solid var(--border-control);
+}
+.hier-node.is-root {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+}
+.hier-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.hier-meta {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+.hier-actions {
+  margin-left: auto;
+  display: flex;
+  gap: var(--space-2);
+}
+.hier-body {
+  min-width: 0;
+}
+
+/* 键值网格：比 el-descriptions 的表格线更轻，读起来像规格表 */
+.kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4) var(--space-6);
+}
+.kv-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.kv-item.is-wide {
+  grid-column: 1 / -1;
+}
+.kv-k {
+  font-size: var(--text-xs);
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+}
+.kv-v {
+  font-size: var(--text-base);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.kv-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
 }
 .latest-tag {
   margin-left: var(--space-2);

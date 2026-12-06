@@ -1,0 +1,143 @@
+# =============================================================
+# 星枢 MCP 管理平台 · 本地一键栈（MySQL + 后端 + 前端）
+#
+#   cp .env.compose.example .env
+#   docker compose up -d --build
+#
+# 启动后：
+#   管理界面  http://localhost:8000
+#   后端 API  http://localhost:8081/api/v1/health
+#
+# 前置依赖 Nacos 3：本栈不内建 Nacos，而是加入网关仓库创建的网络 xingshu-net，
+# 通过服务名 nacos:8848 访问。请先启动网关仓库的栈：
+#   cd ../xingshu-gateway && docker compose up -d
+# 若 Nacos 部署在别处，改 .env 里的 NACOS_SERVER_ADDR 即可。
+#
+# 要求 Docker Compose v2（`docker compose`，而非旧版 `docker-compose`）。
+# =============================================================
+
+name: xingshu-admin
+
+services:
+  # ---------------------------------------------------------------
+  # MySQL 8：平台私有数据（用户/角色/审计/来源凭证/实例/导入草稿）
+  # MCP 服务与工具的实体以 Nacos 为事实源，不入此库。
+  #
+  # sql/ 下的脚本会在数据卷为空时按文件名顺序自动执行一次：
+  #   schema.sql 建库 xingshu + 8 张表
+  #   data.sql   初始化角色 admin / developer / viewer
+  # ---------------------------------------------------------------
+  mysql:
+    image: mysql:${MYSQL_VERSION:-8.0}
+    container_name: xingshu-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+    ports:
+      - "${MYSQL_HOST_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./sql/data.sql:/docker-entrypoint-initdb.d/02-data.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------
+  # 管理后端
+  # ---------------------------------------------------------------
+  admin-service:
+    build:
+      context: ./xingshu-admin-service
+      dockerfile: Dockerfile
+    image: xingshu/admin-service:${ADMIN_TAG:-1.0.0}
+    container_name: xingshu-admin-service
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # --- 数据库 ---
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: xingshu
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+
+      # --- 认证 ---
+      AUTH_MODE: ${AUTH_MODE:-local}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-admin123456}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required - copy .env.compose.example to .env}
+      ENV_TAG: ${ENV_TAG:-TEST}
+
+      # --- Nacos 3（MCP Registry 事实源）---
+      NACOS_SERVER_ADDR: ${NACOS_SERVER_ADDR:-http://nacos:8848}
+      NACOS_USER: ${NACOS_USERNAME:-nacos}
+      NACOS_PASSWORD: ${NACOS_PASSWORD:-nacos}
+      # Nacos 3 控制台独立端口；与本栈同网时指向 nacos 容器的 8080
+      NACOS_CONSOLE_API_PORT: "8080"
+      # 与 Nacos 的 NACOS_AUTH_ENABLE 保持一致；Nacos 关闭鉴权时这里也要置 false
+      NACOS_AUTH_ENABLED: ${NACOS_AUTH_ENABLE:-true}
+
+      # --- 网关内部令牌（须与网关的 MCP_GATEWAY_INTERNAL_TOKEN 一致）---
+      GATEWAY_INTERNAL_TOKEN: ${MCP_GATEWAY_INTERNAL_TOKEN:?MCP_GATEWAY_INTERNAL_TOKEN is required}
+
+      # --- 接口来源凭证的加密口令 ---
+      YAPI_AES_KEY: ${YAPI_AES_KEY:?YAPI_AES_KEY is required}
+
+      # 默认 dev：本地体验可直接启动；生产请替换全部 dev-only 值后设为 prod
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      SERVER_PORT: "8081"
+      TZ: Asia/Shanghai
+    ports:
+      - "${ADMIN_HOST_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------
+  # 管理前端（Nginx 托管 + /api 同源反代到 admin-service）
+  # ---------------------------------------------------------------
+  admin-web:
+    build:
+      context: ./xingshu-admin-web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE: /api/v1
+        VITE_BASE: ${VITE_BASE:-/}
+    image: xingshu/admin-web:${ADMIN_TAG:-1.0.0}
+    container_name: xingshu-admin-web
+    depends_on:
+      - admin-service
+    environment:
+      # nginx 启动时由 envsubst 写入配置，服务名在同网络内可直接解析
+      NGINX_BACKEND_UPSTREAM: admin-service:8081
+      TZ: Asia/Shanghai
+    ports:
+      - "${WEB_HOST_PORT:-8000}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+
+networks:
+  # 与网关仓库共用同一张网络，因此能按服务名访问 nacos
+  default:
+    name: xingshu-net

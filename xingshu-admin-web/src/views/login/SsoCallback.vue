@@ -4,7 +4,7 @@
  */
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Loading } from '@element-plus/icons-vue'
+import { Loading } from '@/components/icons'
 import { useAuthStore } from '@/stores/auth'
 import { LOGOUT_KEY, consumeLoggedOut, consumeRedirectTarget, redirectToLogin } from '@/utils/sso'
 

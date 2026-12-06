@@ -1,12 +1,12 @@
 <script setup lang="ts">
 /**
- * App Shell（§4.4）：全高悬浮侧栏（232px/折叠 64px，内含品牌区）+ 右侧透明顶栏 56px
+ * App Shell（§4.4）：全高贴边侧栏（232px/折叠 64px，内含品牌区）+ 右侧透明顶栏 56px
  *  - 环境徽章：TEST=success 胶囊；PROD=danger 胶囊 + 顶栏 2px 色条
  *  - 当前菜单：accent-subtle 整块药片填充
  *  - 顶栏右侧：明暗主题切换（token 已就绪，chart.ts 监听 html.dark 同步图表配色）
  *  - 侧栏底部：网关健康摘要
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import {
   Box,
@@ -22,10 +22,12 @@ import {
   Monitor,
   Moon,
   Sunny
-} from '@element-plus/icons-vue'
+} from '@/components/icons'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
+import { useTheme } from '@/composables/theme'
 import { fetchAuthConfig, markLoggedOut } from '@/utils/sso'
+import BrandMark from '@/components/BrandMark.vue'
 import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
 
 const route = useRoute()
@@ -121,18 +123,17 @@ watch(
   { immediate: true }
 )
 
-/* 明暗主题：token 全套就绪（tokens.css html.dark），此处仅做切换 + localStorage 持久化 */
-const THEME_KEY = 'ui-theme'
-const isDark = ref(false)
-function applyTheme(dark: boolean) {
-  isDark.value = dark
-  document.documentElement.classList.toggle('dark', dark)
-  localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light')
+/* 明暗主题：状态与持久化在 composables/theme.ts，登录页共用同一份 */
+const { isDark, toggleTheme } = useTheme()
+
+/* 窄屏自动折叠侧栏（<1280）：跟随视口变化，而不是只在挂载时判断一次 */
+const narrowQuery = window.matchMedia('(max-width: 1279px)')
+function syncSidebarForViewport(narrow: boolean) {
+  if (narrow && !app.sidebarCollapsed) app.toggleSidebar()
 }
-onMounted(() => {
-  const saved = localStorage.getItem(THEME_KEY)
-  if (saved) applyTheme(saved === 'dark')
-})
+function onNarrowChange(e: MediaQueryListEvent) {
+  syncSidebarForViewport(e.matches)
+}
 
 onMounted(() => {
   auth.ensureConfig().catch(() => {
@@ -140,9 +141,10 @@ onMounted(() => {
   })
   app.loadInstances()
   app.loadCapabilities()
-  // 小屏自动折叠侧栏（§4.9：<1280 自动折叠）
-  if (window.innerWidth < 1280 && !app.sidebarCollapsed) app.toggleSidebar()
+  syncSidebarForViewport(narrowQuery.matches)
+  narrowQuery.addEventListener('change', onNarrowChange)
 })
+onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
 
 const pwdVisible = ref(false)
 
@@ -179,16 +181,7 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
     <!-- 悬浮侧栏：拉通全高的独立面板，品牌区收进面板内（左上角不再悬空） -->
     <aside class="sidebar">
       <div class="sidebar-head">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="9" y="9" width="6" height="6" rx="1.5" />
-            <rect x="2.5" y="2.5" width="4" height="4" rx="1" />
-            <rect x="17.5" y="2.5" width="4" height="4" rx="1" />
-            <rect x="2.5" y="17.5" width="4" height="4" rx="1" />
-            <rect x="17.5" y="17.5" width="4" height="4" rx="1" />
-            <path d="M6.6 6.6 9.2 9.2M17.4 6.6l-2.6 2.6M6.6 17.4l2.6-2.6M17.4 17.4l-2.6-2.6" />
-          </svg>
-        </span>
+        <BrandMark :size="28" />
         <template v-if="!app.sidebarCollapsed">
           <div class="brand-text">
             <span class="brand-name">星枢</span>
@@ -197,14 +190,16 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
           <span class="env-badge" :class="isProd ? 'env-prod' : 'env-test'">{{ auth.envTag }}</span>
         </template>
       </div>
-      <nav class="menu">
+      <nav class="menu" aria-label="主导航">
           <template v-for="m in visibleMenus" :key="m.path">
             <!-- 含子菜单：一级可折叠 -->
             <div v-if="m.children?.length" class="menu-group" :class="{ open: isGroupOpen(m) }">
-              <div
+              <button
+                type="button"
                 class="menu-item group-title"
                 :class="{ 'is-active-group': isGroupActive(m) }"
                 :title="m.title"
+                :aria-expanded="isGroupOpen(m)"
                 @click="toggleGroup(m)"
               >
                 <el-icon><component :is="m.icon" /></el-icon>
@@ -212,9 +207,10 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
                   <span class="group-label">{{ m.title }}</span>
                   <el-icon class="group-arrow"><ArrowDown /></el-icon>
                 </template>
-              </div>
+              </button>
+              <!-- inert：收起态下链接仍在 DOM 里，必须移出 Tab 序列，否则焦点会钻进不可见项 -->
               <div v-if="!app.sidebarCollapsed" class="submenu">
-                <div class="submenu-inner">
+                <div class="submenu-inner" :inert="!isGroupOpen(m)">
                   <router-link
                     v-for="c in m.children"
                     :key="c.path"
@@ -222,6 +218,7 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
                     class="menu-item sub"
                     :class="{ active: activePath === c.path }"
                     :title="c.title"
+                    :aria-current="activePath === c.path ? 'page' : undefined"
                   >
                     <el-icon><component :is="c.icon" /></el-icon>
                     <span>{{ c.title }}</span>
@@ -236,6 +233,7 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
               class="menu-item"
               :class="{ active: activePath === m.path }"
               :title="m.title"
+              :aria-current="activePath === m.path ? 'page' : undefined"
             >
               <el-icon><component :is="m.icon" /></el-icon>
               <span v-if="!app.sidebarCollapsed">{{ m.title }}</span>
@@ -254,25 +252,36 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
     <div class="main">
       <!-- 顶栏 56px：只覆盖内容区，透明浮于画布 -->
       <header class="topbar">
-        <el-icon class="brand-toggle" @click="app.toggleSidebar()">
-          <Expand v-if="app.sidebarCollapsed" />
-          <Fold v-else />
-        </el-icon>
+        <button
+          type="button"
+          class="brand-toggle"
+          :aria-label="app.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-expanded="!app.sidebarCollapsed"
+          @click="app.toggleSidebar()"
+        >
+          <el-icon><Expand v-if="app.sidebarCollapsed" /><Fold v-else /></el-icon>
+        </button>
         <div class="topbar-right">
           <span class="instance-summary mono">
             <i class="dot" :class="{ ok: healthOk }"></i> 实例 {{ app.onlineCount }}/{{ app.instances.length || '--' }}
           </span>
           <el-tooltip :content="isDark ? '切换到亮色' : '切换到暗色'" placement="bottom">
-            <span class="theme-toggle" @click="applyTheme(!isDark)">
+            <button
+              type="button"
+              class="theme-toggle"
+              :aria-label="isDark ? '切换到亮色主题' : '切换到暗色主题'"
+              :aria-pressed="isDark"
+              @click="toggleTheme()"
+            >
               <el-icon><Sunny v-if="isDark" /><Moon v-else /></el-icon>
-            </span>
+            </button>
           </el-tooltip>
           <el-dropdown trigger="click">
-            <span class="user-entry">
+            <button type="button" class="user-entry" aria-haspopup="menu" aria-label="用户菜单">
               <el-icon><UserFilled /></el-icon>
               {{ auth.user?.name || auth.user?.email || '--' }}
               <el-icon><ArrowDown /></el-icon>
-            </span>
+            </button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item disabled>{{ auth.user?.department || '--' }}</el-dropdown-item>
@@ -350,37 +359,40 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
   flex: 1;
 }
 .brand-name {
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   line-height: 1.3;
+  letter-spacing: -0.01em;
 }
+/* 顶栏与菜单里的可点项统一用 <button>：键盘可达、可带 aria-*；样式与原来的 span 保持一致 */
 .brand-toggle {
-  cursor: pointer;
-  color: var(--text-secondary);
-}
-.brand-toggle:hover {
-  color: var(--text-primary);
-}
-.brand-sub {
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  color: var(--text-tertiary);
-  white-space: nowrap;
-}
-/* 品牌色块：全站第一个显性色锚点 */
-.brand-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-card);
-  color: var(--accent-fg);
-  background: linear-gradient(135deg, var(--accent), var(--accent-hover));
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 20%),
-    0 2px 6px color-mix(in oklch, var(--accent) 40%, transparent);
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font-size: 18px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  transition:
+    background var(--duration-hover) var(--ease-out-expo),
+    color var(--duration-hover) var(--ease-out-expo);
 }
+.brand-toggle:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+.brand-sub {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
 .env-badge {
   height: 20px;
   padding: 0 10px;
@@ -390,11 +402,11 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
   font-weight: 500;
 }
 .env-test {
-  color: var(--success);
+  color: var(--success-text);
   background: var(--success-subtle);
 }
 .env-prod {
-  color: var(--danger);
+  color: var(--danger-text);
   background: var(--danger-subtle);
 }
 .topbar-right {
@@ -423,8 +435,16 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm);
   cursor: pointer;
   color: var(--text-primary);
+}
+.user-entry:hover {
+  color: var(--accent-text);
 }
 /* 明暗主题开关：32px 方形图标按钮，hover 出圆角底 */
 .theme-toggle {
@@ -433,7 +453,10 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
   justify-content: center;
   width: 32px;
   height: 32px;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-control);
+  background: transparent;
   font-size: 17px;
   cursor: pointer;
   color: var(--text-secondary);
@@ -453,18 +476,16 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
   flex-direction: column;
   min-width: 0;
 }
-/* 悬浮侧栏：左/上/下留白浮于画布之上，圆角 + 卡片阴影，替代原贴边分隔线 */
+/* 侧栏去卡片化：与画布同面、贴边，只用一根发丝线立界。
+ * 结构靠留白与字重分区，不再用"悬浮面板"的边框 + 投影。 */
 .sidebar {
   width: var(--sidebar-width);
   flex-shrink: 0;
-  margin: var(--space-3); /* 四周对称留白，"悬浮面板"语义完整 */
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card);
+  background: var(--bg-canvas);
+  border-right: 1px solid var(--border-default);
   display: flex;
   flex-direction: column;
-  overflow: hidden; /* 圆角裁切内部 footer 分隔线 */
+  overflow: hidden;
   transition: width var(--duration-page) var(--ease-out-expo);
 }
 .collapsed .sidebar {
@@ -480,38 +501,34 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  height: 42px;
-  padding: 0 var(--space-4);
-  margin: 3px var(--space-3);
-  border-radius: 10px;
+  width: calc(100% - var(--space-2) * 2); /* button 复位：与 a 同宽 */
+  height: 38px;
+  padding: 0 var(--space-3);
+  margin: 1px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-base); /* 导航比正文更重：15px，缩到 13px 会显得字形发虚 */
+  text-align: left;
   color: var(--text-secondary);
-  font-size: var(--text-sm);
   white-space: nowrap;
   transition:
     background var(--duration-hover) var(--ease-out-expo),
-    color var(--duration-hover) var(--ease-out-expo),
-    box-shadow var(--duration-hover) var(--ease-out-expo);
+    color var(--duration-hover) var(--ease-out-expo);
 }
 .menu-item .el-icon {
-  font-size: 16px;
+  font-size: 17px;
 }
 .menu-item:hover {
   background: var(--bg-subtle);
   color: var(--text-primary);
 }
-/* 当前项：整块药片填充（accent-subtle 底 + 顶部内嵌高光 + 轻投影），替代原 2px 指示条 */
+/* 当前项：纯色块标记，无高光无投影；选中靠"底 + 字重 + 字色"三件事同时发生 */
 .menu-item.active {
   background: var(--accent-subtle);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 65%),
-    0 1px 3px color-mix(in oklch, var(--accent) 18%, transparent);
-}
-html.dark .menu-item.active {
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 8%),
-    0 2px 6px rgb(0 0 0 / 40%);
 }
 .menu-item.sub {
   padding-left: var(--space-8);
@@ -526,7 +543,7 @@ html.dark .menu-item.active {
 }
 /* 组内当前路由时，组头轻提示（不强填充，避免与子项高亮打架） */
 .group-title.is-active-group {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .group-label {
   flex: 1;
@@ -556,19 +573,21 @@ html.dark .menu-item.active {
   overflow: hidden;
 }
 .sidebar-footer {
-  padding: var(--space-4);
+  padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border-default);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--text-secondary);
 }
+/* 侧栏底部是状态摘要，不是告警位：正常用 success，未知/降级用三级灰。
+ * 默认套 warning 黄会让"网关正常"看起来像黄色警告。 */
 .health {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--warning);
+  color: var(--text-tertiary);
 }
 .health.ok {
-  color: var(--success);
+  color: var(--success-text);
 }
 .health .dot {
   background: currentColor;

@@ -1,0 +1,36 @@
+# =============================================================
+# 生产环境示例配置（--spring.profiles.active=prod）
+#
+# 规则：
+#   - 下述 ${VAR} 均无默认值，缺失即启动失败（fail fast，不静默降级）；
+#   - 仓库内不保存任何真实凭据；
+#   - 与 dev 弱值相同的配置会被 SecurityStartupGuard 拒绝启动。
+# =============================================================
+spring:
+  datasource:
+    # 无默认值：缺失即启动失败
+    username: ${MYSQL_USER}
+    password: ${MYSQL_PASSWORD}
+
+xingshu:
+  jwt:
+    # HS256 密钥，>=32 字节强随机值：openssl rand -base64 32
+    secret: ${JWT_SECRET}
+  auth:
+    # 引导管理员密码：BOOTSTRAP_ADMIN_ENABLED=false 时可留空
+    bootstrap:
+      password: ${BOOTSTRAP_ADMIN_PASSWORD:}
+  gateway:
+    # 与网关 MCP_GATEWAY_INTERNAL_TOKEN 完全一致
+    internal-token: ${GATEWAY_INTERNAL_TOKEN}
+  yapi:
+    # AES-256 凭证加密口令，强随机值
+    aes-key: ${YAPI_AES_KEY}
+  nacos:
+    # 无默认值：缺失即启动失败，避免静默用 nacos/nacos 登录
+    username: ${NACOS_USER}
+    password: ${NACOS_PASSWORD}
+
+logging:
+  level:
+    com.xingshu.mcp.admin: info

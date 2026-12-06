@@ -6,7 +6,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { DataLine, CircleCheck, Timer, Collection } from '@element-plus/icons-vue'
+import { DataLine, CircleCheck, Timer, Collection } from '@/components/icons'
 import { monitorApi } from '@/api/monitor'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'

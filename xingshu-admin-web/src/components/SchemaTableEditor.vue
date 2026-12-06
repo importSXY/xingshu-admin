@@ -5,7 +5,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Delete, Plus, Upload } from '@element-plus/icons-vue'
+import { Delete, Plus, Upload } from '@/components/icons'
 import type { JsonSchema, JsonSchemaType, SchemaRow } from '@/types'
 import MonacoEditor from './MonacoEditor.vue'
 

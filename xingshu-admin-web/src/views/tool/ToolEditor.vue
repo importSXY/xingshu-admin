@@ -7,7 +7,7 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Delete } from '@element-plus/icons-vue'
+import { Plus, Delete, Warning } from '@/components/icons'
 import { toolApi, fromFlatModel } from '@/api/tool'
 import { lintTool } from '@/utils/template-lint'
 import PageHeader from '@/components/PageHeader.vue'
@@ -327,7 +327,7 @@ function removeHeader(idx: number) {
         >
           {{ s.label }}
           <span v-if="sectionErrorCount[s.key]" class="anchor-count">{{ sectionErrorCount[s.key] }}</span>
-          <span v-else-if="s.warn" class="anchor-warn">⚠</span>
+          <el-icon v-else-if="s.warn" class="anchor-warn"><Warning /></el-icon>
         </a>
       </nav>
 
@@ -529,7 +529,7 @@ function removeHeader(idx: number) {
 }
 .anchor-item.active {
   background: var(--accent-subtle);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
 .anchor-item.active::before {
@@ -543,18 +543,18 @@ function removeHeader(idx: number) {
   border-radius: 2px;
 }
 .anchor-item.danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .anchor-count {
   font-size: var(--text-xs);
   background: var(--danger-subtle);
-  color: var(--danger);
+  color: var(--danger-text);
   border-radius: var(--radius-pill);
   padding: 0 6px;
 }
 .anchor-warn {
-  font-size: 11px;
-  color: var(--warning);
+  font-size: 12px;
+  color: var(--warning-text);
 }
 
 /* 中：表单 */
@@ -591,7 +591,7 @@ function removeHeader(idx: number) {
   margin-bottom: var(--space-2);
 }
 .required-mark {
-  color: var(--danger);
+  color: var(--danger-text);
   margin-left: 2px;
 }
 .block-radio {

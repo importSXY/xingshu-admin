@@ -5,12 +5,13 @@
  * 查询参数：operator/targetType/targetId/from/to/pageNo/pageSize（无 result 参数，结果筛选改前端本地）
  */
 import { computed, onMounted, reactive, ref } from 'vue'
-import { Search, Refresh } from '@element-plus/icons-vue'
+import { Search, Refresh } from '@/components/icons'
 import { systemApi } from '@/api/system'
 import { useTableHeight } from '@/composables/tableHeight'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import MonacoEditor from '@/components/MonacoEditor.vue'
 import { formatDateTime } from '@/utils/format'
 import type { AuditLog, AuditQuery } from '@/types'
@@ -223,7 +224,8 @@ onMounted(load)
     </el-alert>
 
     <!-- max-height 封顶：行少时高度随内容收缩，行多时内部滚动、表头钉住 -->
-    <el-table v-loading="loading" :data="filteredRows" :max-height="tableHeight">
+    <TableSkeleton v-if="loading && !rows.length" :rows="10" :columns="7" />
+    <el-table v-else v-loading="loading" :data="filteredRows" :max-height="tableHeight">
       <el-table-column label="时间" width="170">
         <template #default="{ row }">
           <span class="mono" style="font-size: var(--text-xs)">{{ formatDateTime(row.createdAt) }}</span>

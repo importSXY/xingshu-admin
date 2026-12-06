@@ -26,7 +26,8 @@ public class AuthProperties {
 
         private String username = "admin";
 
-        private String password = "admin123456";
+        /** 不设代码级默认口令：dev 值见 application-dev.yml，prod 必须经环境变量注入。 */
+        private String password;
 
         private String email = "admin@local";
 

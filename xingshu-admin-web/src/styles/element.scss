@@ -60,49 +60,61 @@
   --el-dialog-border-radius: var(--radius-dialog);
 }
 
+/* 暗色：light-N 派生改为向黑混合。
+ * 原实现无条件向白混合，深底上会翻出"淡紫块"（disabled 主按钮、hover 描边）。 */
+html.dark {
+  --el-color-primary-light-3: color-mix(in oklch, var(--accent), black 22%);
+  --el-color-primary-light-5: color-mix(in oklch, var(--accent), black 45%);
+  --el-color-primary-light-7: color-mix(in oklch, var(--accent), black 65%);
+  --el-color-primary-light-8: color-mix(in oklch, var(--accent), black 74%);
+  --el-mask-color: rgb(0 0 0 / 65%);
+}
+/* 文字型主色按钮在暗底上要提亮，否则文字只有 2.8:1 */
+html.dark .el-button.is-link.el-button--primary,
+html.dark .el-button.is-text.el-button--primary {
+  --el-button-text-color: var(--accent-text);
+  --el-button-hover-text-color: var(--accent-text-hover);
+}
+
+/* 表单控件边框：细纹 --border-default 对白仅 1.35:1，控件需要 3:1 的 --border-control */
+.el-input,
+.el-textarea,
+.el-select,
+.el-input-number {
+  --el-input-border-color: var(--border-control);
+  --el-input-hover-border-color: var(--text-tertiary);
+  --el-input-focus-border-color: var(--accent-text); /* 暗色下 --accent 太暗，聚焦环要提亮 */
+}
+.el-select {
+  --el-select-border-color: var(--border-control);
+}
+
 /* ===== 逐组件微调 ===== */
 
-/* 表格：默认克制（表头透明、发丝线分层），行高 52px 宽松档；裸铺表格见下方"卡片化" */
+/* 表格：裸铺在纸面上，靠发丝线分区。
+ * B 档起取消"自动卡片化"（原来 .page > .el-table 会套边框+圆角+投影）：
+ * 表格本身就是页面结构，再包一层卡只会让层级变糊。 */
 .el-table {
-  --el-table-bg-color: var(--bg-elevated);
+  --el-table-bg-color: transparent;
   --el-table-header-bg-color: transparent;
-  --el-table-header-text-color: var(--text-tertiary);
+  --el-table-header-text-color: var(--text-secondary);
   --el-table-border-color: var(--border-default);
   --el-table-row-hover-bg-color: var(--bg-subtle);
-  --el-table-tr-bg-color: var(--bg-elevated);
+  --el-table-tr-bg-color: transparent;
   font-size: var(--text-base);
 }
-/* 裸铺表格卡片化：.page 直接子级、以及向导步骤体内的表格自动获得卡片外观（不与 el-card 内表格冲突） */
-.page > .el-table,
-.page .step-body > .el-table {
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-card);
-  overflow: hidden; /* 圆角裁切表头灰带与末行底色 */
-  box-shadow: var(--shadow-card);
-  transition: box-shadow var(--duration-hover) var(--ease-out-expo);
-}
-.page > .el-table:hover,
-.page .step-body > .el-table:hover {
-  box-shadow: var(--shadow-card-hover);
-}
-/* 卡内独立表格恢复表头灰带，立起列头骨架 */
-.page > .el-table,
-.page .step-body > .el-table {
-  --el-table-header-bg-color: var(--bg-subtle);
-  --el-table-header-text-color: var(--text-secondary);
-}
-/* 默认空态（未提供 #empty 插槽的表格）：充裕留白 + 柔和插图 */
+/* 默认空态（未提供 #empty 插槽的表格）：留白但不铺满一屏 */
 .el-table__empty-block {
-  min-height: 220px;
-  padding: var(--space-6) 0;
+  min-height: 180px;
+  padding: var(--space-5) 0;
 }
 .el-empty {
-  padding: var(--space-4) 0;
+  padding: var(--space-3) 0;
 }
 .el-empty__image {
-  width: 108px;
-  opacity: 0.85;
-  filter: saturate(0.8);
+  width: 96px;
+  opacity: 0.75;
+  filter: saturate(0.7);
 }
 .el-empty__description p {
   color: var(--text-tertiary);
@@ -116,17 +128,18 @@
 .el-table.table-compact .el-table__row {
   height: var(--table-row-height-compact);
 }
+/* 列头：小字、微字距、一根发丝线收口，不用灰带 */
 .el-table th.el-table__cell {
   font-weight: 500;
-  font-size: var(--text-sm);
-  letter-spacing: 0.03em;
-  height: 40px;
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+  height: 34px;
   padding: 0;
   border-bottom: 1px solid var(--border-default);
 }
 /* 单元格垂直呼吸感 + 发丝分隔线 */
 .el-table td.el-table__cell {
-  padding: var(--space-3) 0;
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--border-default);
 }
 /* 末行去底边线，避免与容器边缘双线 */
@@ -144,30 +157,76 @@
 }
 .el-table th.el-table__cell:first-child .cell,
 .el-table td.el-table__cell:first-child .cell {
-  padding-left: var(--space-4);
+  padding-left: 0;
 }
 .el-table th.el-table__cell:last-child .cell,
 .el-table td.el-table__cell:last-child .cell {
-  padding-right: var(--space-4);
+  padding-right: 0;
+}
+/* 表格底色改为透明后，固定列必须补一块实底，否则横向滚动时下层内容会透出来 */
+.el-table .el-table-fixed-column--right,
+.el-table .el-table-fixed-column--left,
+.el-table th.el-table-fixed-column--right,
+.el-table th.el-table-fixed-column--left {
+  background-color: var(--bg-elevated);
+}
+.el-table .el-table__body tr:hover > td.el-table-fixed-column--right,
+.el-table .el-table__body tr:hover > td.el-table-fixed-column--left {
+  background-color: var(--bg-subtle);
 }
 
-/* 卡片：发丝边框 + 耳语阴影分层（页面底色已压暗，卡片需轻微浮起） */
-.el-card {
+/* 卡片：只有 1px 边框，没有投影。
+ * 注意：Element 自带的 .el-card.is-never-shadow{box-shadow:none} 特异性高于 .el-card，
+ * 业务页大量使用 shadow="never"，这里一并覆盖保证样式一致。 */
+.el-card,
+.el-card.is-never-shadow,
+.el-card.is-always-shadow {
   --el-card-border-color: var(--border-default);
   --el-card-border-radius: var(--radius-card);
-  --el-card-padding: var(--space-6);
-  box-shadow: var(--shadow-card);
+  --el-card-padding: var(--space-5);
+  box-shadow: none;
+}
+.el-card.is-hover-shadow:hover {
+  border-color: var(--border-control);
 }
 .el-card__header {
-  /* 默认 header 纵向 padding 与 body 一致（24px）太厚，收紧立起标题层级 */
-  padding: 14px var(--space-6);
+  padding: 12px var(--space-5);
   font-weight: 600;
+  font-size: var(--text-sm);
+  border-bottom: 1px solid var(--border-default);
 }
 
 /* 弹窗/抽屉 */
 .el-dialog,
 .el-drawer {
   box-shadow: var(--shadow-overlay);
+}
+
+/* 接口来源弹窗（ImportWizard）：标题 / 内容 / 操作三段用发丝线分隔。
+ * 默认三区只有留白，四个字段叠在一起时读不出边界。
+ * el-dialog 经 teleport 渲染到 body，业务组件的 scoped 样式够不到内部结构，故写在全局。 */
+.source-dialog .el-dialog__header {
+  margin-right: 0;
+  padding: var(--space-5) var(--space-12) var(--space-4) var(--space-6);
+  border-bottom: 1px solid var(--border-default);
+}
+/* OpenAPI 分支有 4 个字段 + 3 段说明，能长到 850px；窗口矮时只让内容区滚动，
+ * 标题与确认按钮始终可见（否则顶部标题会被顶出视口）。
+ * 注意 class 落在 .el-dialog 自身，这里必须用自身选择器而不是后代选择器。 */
+.el-dialog.source-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 40px);
+}
+.source-dialog .el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-5) var(--space-6) var(--space-3);
+  overflow-y: auto;
+}
+.source-dialog .el-dialog__footer {
+  padding: var(--space-4) var(--space-6) var(--space-5);
+  border-top: 1px solid var(--border-default);
 }
 
 /* 按钮动效 */
@@ -178,7 +237,7 @@
 /* 危险按钮：默认 secondary 样式，hover 才显 danger 色（§4.7） */
 .el-button.btn-danger-calm {
   --el-button-text-color: var(--text-secondary);
-  --el-button-hover-text-color: var(--danger);
+  --el-button-hover-text-color: var(--danger-text);
   --el-button-hover-border-color: var(--danger);
   --el-button-hover-bg-color: var(--danger-subtle);
 }
@@ -197,12 +256,12 @@
 }
 .op-btn.el-button:hover,
 .op-btn.el-button:focus-visible {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-subtle);
 }
 .op-btn--danger.el-button:hover,
 .op-btn--danger.el-button:focus-visible {
-  color: var(--danger);
+  color: var(--danger-text);
   background: var(--danger-subtle);
 }
 
@@ -235,13 +294,13 @@
 .el-dropdown-menu__item:not(.is-disabled):hover,
 .el-dropdown-menu__item:not(.is-disabled):focus {
   background: var(--accent-subtle);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 /* 危险项：静态 secondary，hover 才显红（与 .btn-danger-calm 同策略） */
 .el-dropdown-menu__item.dd-danger:not(.is-disabled):hover,
 .el-dropdown-menu__item.dd-danger:not(.is-disabled):focus {
   background: var(--danger-subtle);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 /* 分组分割线收紧，贴合圆角内边距 */
 .el-dropdown-menu__item--divided {

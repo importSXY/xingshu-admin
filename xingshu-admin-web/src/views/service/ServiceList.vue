@@ -7,12 +7,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Edit, MoreFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Edit, MoreFilled, Plus, Refresh, Search } from '@/components/icons'
 import { serviceApi } from '@/api/service'
 import { useAppStore } from '@/stores/app'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { display, nextVersion } from '@/utils/format'
 import { confirmByName, showOpResult } from '@/composables/operation'
 import { useTableHeight } from '@/composables/tableHeight'
@@ -153,7 +154,8 @@ async function onDelete(row: ServiceListItem) {
   }
 }
 
-/** 生效反馈：轮询后端生效状态（§5）。目标服务到达期望状态提前停止，否则 ≤20s 收尾 */
+/** 生效反馈：轮询后端生效状态（§5）。目标服务到达期望状态提前停止，否则 ≤30s 收尾
+ *  30s 与徽章文案「生效中（≤30s）」对齐（原先 4×5s=20s，和文案不一致） */
 let pollTimer: ReturnType<typeof setInterval> | undefined
 function pollEffective(expectName?: string, expectStatus?: ServiceListItem['status']) {
   if (pollTimer) clearInterval(pollTimer)
@@ -163,7 +165,7 @@ function pollEffective(expectName?: string, expectStatus?: ServiceListItem['stat
     await load()
     const row = expectName ? rows.value.find((r) => r.name === expectName) : undefined
     const reached = !expectName || !row || row.status === expectStatus
-    if (n >= 4 || reached) {
+    if (n >= 6 || reached) {
       clearInterval(pollTimer)
       pollTimer = undefined
     }
@@ -215,7 +217,10 @@ onBeforeUnmount(() => {
       </template>
     </el-alert>
 
+    <!-- 首屏用骨架行，刷新时仍用遮罩：避免空表 + 灰罩先闪一帧 -->
+    <TableSkeleton v-if="loading && !rows.length" :rows="8" :columns="8" />
     <el-table
+      v-else
       v-loading="loading"
       :data="paged"
       :height="tableHeight"
@@ -300,7 +305,7 @@ onBeforeUnmount(() => {
 }
 /* 名称=主标识：深文字色立主体（行点击进详情，不再常驻链接蓝） */
 .svc-name {
-  color: var(--text-strong);
+  color: var(--text-primary);
   font-weight: 500;
 }
 /* 名称/协议列单行不换，行高整齐；title 悬浮看全名 */

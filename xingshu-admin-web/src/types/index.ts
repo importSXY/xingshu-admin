@@ -478,7 +478,8 @@ export interface MonitorOverview {
   avgLatencyMs: number
   maxLatencyMs: number
   hourCallCount: number
-  qpsSeries: Array<{ time: string; qps: number; successRate: number }>
+  /** calls = 桶内原始调用次数（qps 是 round2(calls/300)，低流量会被抹成 0，判空态要用 calls） */
+  qpsSeries: Array<{ time: string; qps: number; successRate: number; calls?: number }>
   topTools: Array<{
     toolName: string
     service: string
@@ -529,7 +530,7 @@ export interface ServiceMetrics {
     online: boolean
     toolRows?: unknown
   }>
-  qpsSeries: Array<{ time: string; qps: number; successRate: number }>
+  qpsSeries: Array<{ time: string; qps: number; successRate: number; calls?: number }>
 }
 
 /* ===================== 审计 ===================== */
