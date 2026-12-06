@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
- * YApi 导入向导（§3.3） 4 步：
- * ① 选项目 → ② 分组树 + 接口勾选 → ③ 草稿预览（行内改工具名）→ ④ 目标服务 + 冲突策略 → 发布
+ * 接口导入向导（§3.3） 4 步：
+ * ① 选来源 → ② 分组树 + 接口勾选 → ③ 草稿预览（行内改工具名）→ ④ 目标服务 + 冲突策略 → 发布
+ * 来源支持 YApi 与 OpenAPI/Swagger，用户在本页填写地址与凭证，后端按 sourceType 分发解析。
  * createDraft 返回 {draftId, toolCount, warnings}，需再调 draft(id) 拿全量
  * DraftTool.name 是工具名字段（非 toolName）
  * _unmapped 为对象，warnings 为字符串数组
@@ -19,7 +20,17 @@ import { timeText } from '@/utils/format'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import type { DraftTool, ImportDraft, ImportPublishResult, ServiceListItem, YapiCat, YapiInterface, YapiProject } from '@/types'
+import type {
+  ApiDocProjectPayload,
+  ApiDocSourceType,
+  DraftTool,
+  ImportDraft,
+  ImportPublishResult,
+  ServiceListItem,
+  YapiCat,
+  YapiInterface,
+  YapiProject
+} from '@/types'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -128,27 +139,93 @@ function canManageProject(row: YapiProject): boolean {
 }
 const projectDialogVisible = ref(false)
 const editingProject = ref<YapiProject | null>(null)
-const projectForm = ref({ name: '', token: '' })
+const projectForm = ref({
+  name: '',
+  sourceType: 'YAPI' as ApiDocSourceType,
+  baseUrl: '',
+  specUrl: '',
+  authHeader: '',
+  credential: ''
+})
 const savingProject = ref(false)
+const testingProject = ref(false)
+
+/** 来源类型选项：新增/编辑下拉与列表标签共用 */
+const SOURCE_TYPES = [
+  { value: 'YAPI' as ApiDocSourceType, label: 'YApi', hint: 'YApi 控制台项目，填写站点地址与项目 token' },
+  {
+    value: 'OPENAPI' as ApiDocSourceType,
+    label: 'Swagger / OpenAPI',
+    hint: 'Swagger、Knife4j、springdoc、Apifox 等导出的 OpenAPI 文档地址，支持 JSON / YAML'
+  }
+]
+
+function sourceLabel(type?: string): string {
+  return SOURCE_TYPES.find((t) => t.value === type)?.label ?? type ?? '--'
+}
+
+/** 列表展示的地址：YApi 取站点，OpenAPI 取文档地址 */
+function sourceAddress(row: YapiProject): string {
+  return row.sourceType === 'OPENAPI' ? row.specUrl || '--' : row.baseUrl || '--'
+}
 
 function openProjectDialog(row?: YapiProject) {
   editingProject.value = row ?? null
-  projectForm.value = { name: row?.name ?? '', token: '' }
+  projectForm.value = {
+    name: row?.name ?? '',
+    sourceType: row?.sourceType ?? 'YAPI',
+    baseUrl: row?.baseUrl ?? '',
+    specUrl: row?.specUrl ?? '',
+    authHeader: row?.authHeader ?? '',
+    credential: ''
+  }
   projectDialogVisible.value = true
 }
 
+/** 表单 → 提交体；编辑时凭证留空表示不修改 */
+function projectPayload(): ApiDocProjectPayload {
+  const f = projectForm.value
+  return {
+    name: f.name.trim(),
+    sourceType: f.sourceType,
+    baseUrl: f.baseUrl.trim(),
+    specUrl: f.specUrl.trim(),
+    authHeader: f.authHeader.trim(),
+    ...(f.credential ? { credential: f.credential } : {})
+  }
+}
+
+async function testProject() {
+  if (!projectPayload().name) {
+    ElMessage.warning('请先填写来源名称')
+    return
+  }
+  testingProject.value = true
+  try {
+    const r = await yapiApi.testProject({
+      ...projectPayload(),
+      ...(editingProject.value ? { id: editingProject.value.id } : {})
+    })
+    ElMessage.success(`连接成功：${r.source || '已获取文档'}`)
+  } catch (e) {
+    ElMessage.error(e instanceof Error && e.message ? e.message : '连接失败，请检查地址与凭证')
+  } finally {
+    testingProject.value = false
+  }
+}
+
 async function saveProject() {
+  if (!projectForm.value.name.trim()) {
+    ElMessage.warning('请填写来源名称')
+    return
+  }
   savingProject.value = true
   try {
     if (editingProject.value) {
-      // token 留空表示不重置
-      await yapiApi.updateProject(editingProject.value.id, {
-        name: projectForm.value.name,
-        ...(projectForm.value.token ? { token: projectForm.value.token } : {})
-      })
+      await yapiApi.updateProject(editingProject.value.id, projectPayload())
       ElMessage.success('已保存')
     } else {
-      await yapiApi.createProject({ name: projectForm.value.name, token: projectForm.value.token })
+      await yapiApi.createProject(projectPayload())
       ElMessage.success('已创建')
     }
     projectDialogVisible.value = false
@@ -162,9 +239,9 @@ async function removeProject(row: YapiProject) {
   try {
     await confirmByName({
       name: row.name,
-      tip: `删除后使用该项目的导入向导将不可用。请输入项目名 ${row.name} 确认。`,
-      title: '删除 YApi 项目',
-      confirmText: '删除项目'
+      tip: `删除后使用该来源的导入向导将不可用。请输入名称 ${row.name} 确认。`,
+      title: '删除接口来源',
+      confirmText: '删除来源'
     })
     await yapiApi.removeProject(row.id)
     ElMessage.success('已删除')
@@ -183,8 +260,12 @@ async function loadTree(projectId: number) {
     ])
     cats.value = c ?? []
     interfaces.value = list ?? []
-  } catch {
-    ElMessage.error('拉取 YApi 数据失败（来源：YApi），请检查 token 是否失效')
+  } catch (e) {
+    ElMessage.error(
+      e instanceof Error && e.message
+        ? e.message
+        : '拉取接口数据失败，请检查来源地址与凭证是否正确'
+    )
   } finally {
     treeLoading.value = false
   }
@@ -300,14 +381,14 @@ function parseFailed(s: string): { name: string; reason: string } {
 
 <template>
   <div class="page">
-    <PageHeader title="YApi 导入" desc="由 YApi 接口批量生成 MCP 工具草稿，确认后发布到目标服务">
+    <PageHeader title="接口导入" desc="从 YApi、Swagger / OpenAPI 等来源批量生成 MCP 工具草稿，确认后发布到目标服务">
       <template #actions>
-        <el-button v-if="step === 1" v-perm="'developer'" type="primary" :icon="Plus" @click="openProjectDialog()">添加项目</el-button>
+        <el-button v-if="step === 1" v-perm="'developer'" type="primary" :icon="Plus" @click="openProjectDialog()">添加来源</el-button>
       </template>
     </PageHeader>
 
     <el-steps :active="Math.min(step, 4) - 1" align-center finish-status="success" class="steps">
-      <el-step title="选择项目" />
+      <el-step title="选择来源" />
       <el-step title="勾选接口" />
       <el-step title="草稿预览" />
       <el-step title="发布" />
@@ -316,10 +397,10 @@ function parseFailed(s: string): { name: string; reason: string } {
     <!-- ① 选择项目（内嵌项目管理：可选已有项目，也可就地添加/编辑/删除） -->
     <div v-show="step === 1" class="step-body centered">
       <div class="pick-toolbar">
-        <span class="pick-hint">点击项目行，开始导入该项目的接口</span>
+        <span class="pick-hint">点击来源行，开始导入该来源下的接口</span>
       </div>
       <el-table :data="projects" @row-click="(row: YapiProject) => chooseProject(row.id)" class="clickable">
-        <el-table-column label="项目" min-width="180">
+        <el-table-column label="来源" min-width="180">
           <template #default="{ row }">
             <span class="proj-name">
               <el-icon class="proj-icon"><Folder /></el-icon>
@@ -327,18 +408,25 @@ function parseFailed(s: string): { name: string; reason: string } {
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="project_id" prop="projectId" width="110">
-          <template #default="{ row }"><span class="mono text-secondary">{{ row.projectId }}</span></template>
+        <el-table-column label="类型" width="150">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain">{{ sourceLabel(row.sourceType) }}</el-tag>
+          </template>
         </el-table-column>
-        <el-table-column label="token" min-width="140">
-          <template #default="{ row }"><span class="mono text-tertiary">{{ row.tokenMask || '••••••' }}</span></template>
+        <el-table-column label="地址" min-width="240">
+          <template #default="{ row }"><span class="mono text-secondary">{{ sourceAddress(row) }}</span></template>
+        </el-table-column>
+        <el-table-column label="凭证" min-width="120">
+          <template #default="{ row }">
+            <span class="text-tertiary" style="font-size: var(--text-sm)">{{ row.tokenMask || '未配置' }}</span>
+          </template>
         </el-table-column>
         <el-table-column label="创建时间" width="140">
           <template #default="{ row }">
             <span class="text-tertiary" style="font-size: var(--text-sm)">{{ timeText(row.createdAt) }}</span>
           </template>
         </el-table-column>
-        <!-- 行点击即选择，操作列只留项目维护 -->
+        <!-- 行点击即选择，操作列只留来源维护 -->
         <el-table-column label="操作" width="90" align="right" class-name="op-col">
           <template #default="{ row }">
             <el-button v-if="canManageProject(row)" text size="small" class="op-btn" :icon="Edit" title="编辑" aria-label="编辑" @click.stop="openProjectDialog(row)" />
@@ -346,29 +434,57 @@ function parseFailed(s: string): { name: string; reason: string } {
           </template>
         </el-table-column>
         <template #empty>
-          <EmptyState title="还没有 YApi 项目" desc="添加项目后即可批量导入接口生成工具。">
-            <el-button v-perm="'developer'" type="primary" @click="openProjectDialog()">添加项目</el-button>
+          <EmptyState title="还没有接好的接口来源" desc="添加 YApi 或 OpenAPI 文档地址后，即可批量导入接口生成工具。">
+            <el-button v-perm="'developer'" type="primary" @click="openProjectDialog()">添加来源</el-button>
           </EmptyState>
         </template>
       </el-table>
 
-      <!-- 项目添加/编辑弹窗 -->
-      <el-dialog v-model="projectDialogVisible" :title="editingProject ? '编辑 YApi 项目' : '添加 YApi 项目'" width="560px">
+      <!-- 来源添加/编辑弹窗 -->
+      <el-dialog v-model="projectDialogVisible" :title="editingProject ? '编辑接口来源' : '添加接口来源'" width="580px">
         <el-form label-position="top">
-          <el-form-item label="项目名" required>
+          <el-form-item label="来源类型" required>
+            <el-radio-group v-model="projectForm.sourceType" :disabled="!!editingProject">
+              <el-radio-button v-for="t in SOURCE_TYPES" :key="t.value" :value="t.value">{{ t.label }}</el-radio-button>
+            </el-radio-group>
+            <p class="form-tip">{{ SOURCE_TYPES.find((t) => t.value === projectForm.sourceType)?.hint }}</p>
+          </el-form-item>
+          <el-form-item label="来源名称" required>
             <el-input v-model="projectForm.name" placeholder="订单中心" />
           </el-form-item>
-          <el-form-item label="YApi 地址">
-            <span class="mono text-secondary">由后端配置项 YAPI_BASE_URL 指定</span>
-          </el-form-item>
-          <el-form-item :label="editingProject ? 'token（留空表示不修改）' : 'token'" :required="!editingProject">
-            <el-input v-model="projectForm.token" :placeholder="editingProject ? '留空保持原 token' : 'YApi 项目 token'" class="mono-input" show-password />
-            <p class="form-tip">token 将以 AES 加密存储，界面仅显示密文</p>
-          </el-form-item>
+
+          <template v-if="projectForm.sourceType === 'YAPI'">
+            <el-form-item label="YApi 地址" required>
+              <el-input v-model="projectForm.baseUrl" placeholder="https://yapi.example.com" class="mono-input" />
+            </el-form-item>
+            <el-form-item :label="editingProject ? '项目 token（留空表示不修改）' : '项目 token'" :required="!editingProject">
+              <el-input v-model="projectForm.credential" :placeholder="editingProject ? '留空保持原 token' : 'YApi 项目设置页的 token'" class="mono-input" show-password />
+              <p class="form-tip">保存前会自动调用 YApi 校验 token，并以 AES 加密存储</p>
+            </el-form-item>
+          </template>
+
+          <template v-else>
+            <el-form-item label="OpenAPI 文档地址" required>
+              <el-input v-model="projectForm.specUrl" placeholder="https://api.example.com/v3/api-docs" class="mono-input" />
+              <p class="form-tip">支持 Swagger 2.0 / OpenAPI 3.x 的 JSON 或 YAML，例如 Knife4j、springdoc、Apifox 导出的地址</p>
+            </el-form-item>
+            <el-form-item label="目标服务地址（选填）">
+              <el-input v-model="projectForm.baseUrl" placeholder="https://api.example.com" class="mono-input" />
+              <p class="form-tip">仅用于记录接口归属服务，导入后的调用地址由 MCP 服务自身的代理根域名决定</p>
+            </el-form-item>
+            <el-form-item label="鉴权头名称（选填）">
+              <el-input v-model="projectForm.authHeader" placeholder="Authorization，留空则不加鉴权头" class="mono-input" />
+            </el-form-item>
+            <el-form-item :label="editingProject ? '鉴权值（留空表示不修改）' : '鉴权值（选填）'">
+              <el-input v-model="projectForm.credential" placeholder="Bearer xxx 或 API Key" class="mono-input" show-password />
+              <p class="form-tip">文档需要鉴权时填写，将以 AES 加密存储</p>
+            </el-form-item>
+          </template>
         </el-form>
         <template #footer>
+          <el-button :loading="testingProject" @click="testProject">测试连接</el-button>
           <el-button @click="projectDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="savingProject" @click="saveProject">{{ editingProject ? '保存修改' : '添加项目' }}</el-button>
+          <el-button type="primary" :loading="savingProject" @click="saveProject">{{ editingProject ? '保存修改' : '添加来源' }}</el-button>
         </template>
       </el-dialog>
     </div>
