@@ -1,9 +1,11 @@
-/** YApi API（§8：CRUD /yapi/projects · cats · interfaces · import/drafts）
+/** 接口导入 API（§8：CRUD /yapi/projects · cats · interfaces · import/drafts）
+ * 来源类型由界面选择（YAPI / OPENAPI），地址与凭证随配置走，不再依赖部署方全局配置。
  * cats 返回分组树 [{id, name, count, children?}]（父级 count 含子孙分组，子分组在 children）
  * interfaces 返回全量列表 [{id, title, method, path, catId}]（后端自动翻页取全并完成字段映射）
  */
 import { del, get, post, put } from './http'
 import type {
+  ApiDocProjectPayload,
   CreateDraftResult,
   ImportDraft,
   ImportPublishResult,
@@ -14,10 +16,15 @@ import type {
 } from '@/types'
 
 export const yapiApi = {
-  /* ---- 项目管理（admin）：地址固定、projectId 由后端用 token 反查 ---- */
+  /* ---- 来源配置（admin） ---- */
   projects: () => get<YapiProject[]>('/yapi/projects'),
-  createProject: (p: { name: string; token: string }) => post<YapiProject>('/yapi/projects', p),
-  updateProject: (id: number, p: { name?: string; token?: string }) => put<void>(`/yapi/projects/${id}`, p),
+  sourceTypes: () => get<string[]>('/yapi/source-types'),
+  createProject: (p: ApiDocProjectPayload) => post<YapiProject>('/yapi/projects', p),
+  updateProject: (id: number, p: Partial<ApiDocProjectPayload>) =>
+    put<void>(`/yapi/projects/${id}`, p),
+  /** 连通性测试：只拉一次来源信息，不落库；编辑时可带 id 复用已存凭证 */
+  testProject: (p: ApiDocProjectPayload & { id?: number }) =>
+    post<{ ok: boolean; source: string }>('/yapi/projects/test', p),
   removeProject: (id: number) => del<void>(`/yapi/projects/${id}`),
 
   /* ---- 接口浏览（后端结构化返回） ---- */

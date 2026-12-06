@@ -75,20 +75,23 @@ CREATE TABLE IF NOT EXISTS `audit_logs` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT ='操作审计';
 
 -- -------------------------------------------------------------
--- YApi 项目配置：token AES-256 加密存储，密钥环境注入
+-- 接口来源配置（原 YApi 项目）：支持 YApi / OpenAPI(Swagger)，凭证 AES-256 加密存储
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `yapi_projects` (
     `id`           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `name`         VARCHAR(128) NOT NULL COMMENT '项目显示名',
-    `base_url`     VARCHAR(256) NOT NULL COMMENT 'YApi 站点地址，如 https://yapi.example.com',
-    `project_id`   BIGINT       NOT NULL COMMENT 'YApi 项目 ID',
-    `token_cipher` VARCHAR(512) NOT NULL COMMENT '项目 token（AES-256 密文）',
+    `name`         VARCHAR(128) NOT NULL COMMENT '来源显示名',
+    `source_type`  VARCHAR(32)  NOT NULL DEFAULT 'YAPI' COMMENT '来源类型：YAPI / OPENAPI',
+    `base_url`     VARCHAR(256) NOT NULL DEFAULT '' COMMENT '服务地址，如 https://yapi.example.com',
+    `spec_url`     VARCHAR(512) NOT NULL DEFAULT '' COMMENT 'OpenAPI 文档地址（source_type=OPENAPI）',
+    `auth_header`  VARCHAR(128) NOT NULL DEFAULT '' COMMENT '鉴权头名称，如 Authorization / X-API-Key（可空）',
+    `project_id`   BIGINT       NULL COMMENT 'YApi 项目 ID（YApi 专用）',
+    `token_cipher` VARCHAR(512) NOT NULL DEFAULT '' COMMENT '凭证密文（YApi token / OpenAPI 鉴权值）',
     `created_by`   VARCHAR(128) NOT NULL DEFAULT '' COMMENT '创建人 email',
     `created_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
-    KEY `idx_yapi_project` (`base_url`, `project_id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT ='YApi 项目配置';
+    KEY `idx_yapi_project` (`source_type`, `base_url`, `project_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT ='接口来源配置';
 
 -- -------------------------------------------------------------
 -- 网关实例：监控轮询与在线调试目标

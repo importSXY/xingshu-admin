@@ -72,7 +72,7 @@ const routes: RouteRecordRaw[] = [
         path: 'yapi',
         name: 'ImportWizard',
         component: () => import('@/views/yapi/ImportWizard.vue'),
-        meta: { title: 'YApi 导入', roles: ['developer'] }
+        meta: { title: '接口导入', roles: ['developer'] }
       },
       {
         path: 'debug',
