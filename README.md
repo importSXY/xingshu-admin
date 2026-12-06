@@ -1,0 +1,479 @@
+# 星枢 MCP 管理平台 · Xingshu MCP Admin
+
+<p align="center">
+  <b>把 Nacos 控制台里手工维护的 MCP 配置，变成一套可审计、可调试、可观测的 Web 控制台。</b>
+</p>
+
+<p align="center">
+  <img alt="Spring Boot" src="https://img.shields.io/badge/Spring%20Boot-3.4-6DB33F?logo=springboot&logoColor=white">
+  <img alt="Vue" src="https://img.shields.io/badge/Vue-3.4-4FC08D?logo=vuedotjs&logoColor=white">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white">
+  <img alt="MySQL" src="https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql&logoColor=white">
+  <img alt="Nacos" src="https://img.shields.io/badge/Nacos-3.x-2D7FF9">
+  <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue">
+</p>
+
+---
+
+## 目录
+
+- [为什么需要它](#为什么需要它)
+- [功能地图](#功能地图)
+- [架构](#架构)
+- [界面导览](#界面导览)
+- [快速开始](#快速开始)
+- [配置](#配置)
+- [角色与权限](#角色与权限)
+- [数据模型](#数据模型)
+- [API 概览](#api-概览)
+- [子模块](#子模块)
+- [工程约定](#工程约定)
+
+---
+
+## 为什么需要它
+
+MCP 网关把存量 HTTP 接口暴露成 Agent 可调用的工具，但**配置这些工具本身是个苦活**：
+
+| 痛点 | 现状 | 星枢的解法 |
+|---|---|---|
+| 元数据靠手工 | 服务声明、Tool 定义、参数 Schema、协议转化模版，逐个在 Nacos 控制台点 | 界面化 CRUD，表单校验 + 差异预览 |
+| 服务清单写死 | `service-names` 散落在各环境 yml，改一个服务要改配置重启网关 | 清单在界面维护，发布即热更新 |
+| 接了不知道对不对 | 只能外部找 MCP Client 试，失败无上下文 | 内置在线调试，按 Schema 生成表单直接调 |
+| 线上跑成什么样 | 调用量、成功率、耗时完全不可见 | 实时指标看板，10s 刷新 |
+| 谁改的说不清 | 无留痕 | 全量操作审计，参数脱敏入库 |
+
+它不替代 Nacos，也不侵入网关——只是一层**配置面**，把重复劳动收敛掉。
+
+---
+
+## 功能地图
+
+```mermaid
+mindmap
+  root((星枢 MCP 管理平台))
+    仪表盘
+      网关实例状态
+      调用量 / 成功率 / 耗时
+      服务维度下钻
+    服务管理
+      服务列表
+      创建 / 编辑
+      版本与发布
+      上线 / 下线
+    工具管理
+      工具列表
+      参数 Schema 编辑
+      协议转化模版
+      启用 / 停用
+    接口导入
+      YApi 直连
+      OpenAPI 文档
+      勾选批量导入
+      草稿 → 发布
+    在线调试
+      实时 tools/list
+      按 Schema 生成表单
+      tools/call 回显
+    系统管理
+      用户与角色
+      网关实例
+      审计日志
+```
+
+**核心流程**
+
+```mermaid
+flowchart LR
+    A["① 配置接口来源<br/>YApi / OpenAPI"] --> B["② 浏览接口并勾选"]
+    B --> C["③ 生成导入草稿<br/>自动映射 Schema"]
+    C --> D["④ 编辑与校验"]
+    D --> E["⑤ 发布为 MCP 服务"]
+    E --> F["⑥ 发布服务清单"]
+    F --> G["⑦ 网关热更新<br/>免重启生效"]
+    G --> H["⑧ 在线调试验证"]
+    H --> I["⑨ 仪表盘观察"]
+    I -.->|"指标异常回流"| D
+
+    style A fill:#eff6ff
+    style E fill:#f5f3ff
+    style G fill:#fef3c7
+```
+
+---
+
+## 架构
+
+```mermaid
+flowchart TB
+    subgraph fe["管理前端 · Vue 3 + Vite"]
+        UI["页面 / 组件<br/>Element Plus + ECharts + Monaco"]
+        API["api/ · axios 封装<br/>统一 Result 解包"]
+        ST["stores/ · Pinia<br/>auth / app"]
+        UI --> API --> ST
+    end
+
+    subgraph be["管理后端 · Spring Boot 3.4"]
+        SEC["SecurityConfig<br/>JWT + RBAC"]
+        SVC["业务层<br/>服务 / 工具 / 导入 / 调试 / 监控"]
+        SPI["SPI 抽象层"]
+        NAC["NacosMcpAdminClient<br/>ServiceListPublisher"]
+        YAPI["YapiClient<br/>OpenApiDocClient"]
+        SEC --> SVC --> SPI
+        SPI --> NAC
+        SPI --> YAPI
+    end
+
+    DB[("MySQL 8<br/>平台私有数据")]
+    N3[("Nacos 3<br/>MCP Registry")]
+    GW["星枢 MCP Gateway<br/>/internal/gateway/**"]
+    YS["YApi / OpenAPI 文档"]
+
+    UI -->|"/api/v1/**"| SEC
+    SVC --> DB
+    NAC -->|"控制台 API + 配置发布"| N3
+    YAPI -->|"OpenAPI 拉取"| YS
+    SVC -->|"指标轮询"| GW
+
+    style be fill:#eff6ff,stroke:#2D7FF9
+    style fe fill:#f0fdf4,stroke:#4FC08D
+```
+
+**分层原则**
+
+- **事实源分离**：MCP 服务与工具的**实体**以 Nacos 为准，不落库；MySQL 只存平台**私有数据**（用户、角色、审计、来源凭证、实例、导入草稿）。
+- **SPI 解耦**：`McpRegistry`、`ServiceListStore`、`ApiDocSource` 三个接口隔离外部依赖，换注册中心或换文档源不影响业务层。
+- **降级友好**：未配置 Nacos 或文档源时，相关接口返回**可读错误码**（`2020` / `3010`）而非启动失败，前端据此隐藏入口。
+
+---
+
+## 界面导览
+
+| 页面 | 路由 | 能力 |
+|---|---|---|
+| **仪表盘** | `/monitor` | 网关实例状态、服务调用量 / 成功率 / 平均与最大耗时、服务下钻 |
+| **服务指标** | `/monitor/service/:name` | 单服务的工具级指标明细与调用样本 |
+| **服务管理** | `/service` | 服务列表、状态、协议、工具数 |
+| **创建 / 编辑服务** | `/service/create`、`/service/:name/edit` | 服务名、描述、协议、后端绑定、分组 |
+| **服务详情** | `/service/:name` | 版本、发布状态、工具清单 |
+| **工具列表** | `/tool` | 全量工具检索 |
+| **工具编辑器** | `/service/:name/tool/:tool` | 参数 Schema 表编辑器 + 转化模版（Monaco） |
+| **接口导入** | `/yapi` | 来源配置 → 浏览接口 → 勾选 → 草稿 → 发布 |
+| **在线调试** | `/debug` | 实时工具浏览、按 Schema 生成表单、调用回显 |
+| **用户管理** | `/system/user` | 用户 CRUD、角色分配、重置密码 |
+| **网关实例** | `/system/instance` | 实例地址、环境标签 |
+| **审计日志** | `/system/audit` | 按操作人 / 目标 / 时间检索 |
+
+> 截图可放在 `docs/screenshots/` 并在本表下方引用。仓库当前未内置图片资源，避免二进制文件随代码变更漂移。
+
+**交互设计上几个刻意的取舍**
+
+- **草稿与发布分离**：导入生成的是草稿，人工确认后才发布，避免批量导入污染线上。
+- **前端预检**：`utils/template-lint.ts` 在提交前做模版语法预检，减少一次往返。
+- **差异可视**：发布前用 `DiffViewer` 展示前后变更，防止误改。
+- **角色双控**：路由 `meta.roles` + `v-perm` 指令双重校验，后端再做一遍接口鉴权。
+
+---
+
+## 快速开始
+
+### 前置条件
+
+| 组件 | 版本 | 必需 |
+|---|---|---|
+| JDK | 17+ | ✅ |
+| Maven | 3.6+ | ✅ |
+| Node.js | 18+（建议 20 LTS） | ✅ |
+| pnpm | 9.x | ✅ |
+| MySQL | 8.x | ✅ |
+| Nacos | 3.x（建议 ≥ 3.1.0） | ✅ |
+| YApi / OpenAPI 文档 | 任意 | 可选 |
+
+### 1. 初始化数据库
+
+```bash
+cd xingshu-admin
+
+mysql -u root -p < sql/schema.sql   # 建库 xingshu + 8 张表
+mysql -u root -p < sql/data.sql     # 初始化角色 admin / developer / viewer
+```
+
+> 库名默认 **`xingshu`**，各 profile 已统一；如需换成其他库名，设置 `MYSQL_DATABASE` 环境变量即可（`application.yml` 与 `application-test.yml` 都读取该变量）。
+
+### 2. 启动后端
+
+```bash
+cd xingshu-admin/xingshu-admin-service
+
+export MYSQL_HOST=localhost
+export MYSQL_USER=root
+export MYSQL_PASSWORD=root
+export AUTH_MODE=local
+export JWT_SECRET=please-change-me-to-a-32-byte-min-secret
+export NACOS_SERVER_ADDR=http://localhost:8848
+export NACOS_USER=nacos
+export NACOS_PASSWORD=nacos
+export GATEWAY_INTERNAL_TOKEN=dev-internal-token
+
+mvn spring-boot:run -Dspring-boot.run.profiles=test
+```
+
+启动后访问 `http://localhost:8081/api/v1/health` 确认。
+
+### 3. 启动前端
+
+```bash
+cd xingshu-admin/xingshu-admin-web
+
+pnpm install
+pnpm dev
+```
+
+打开 `http://localhost:5173`，使用引导管理员登录：
+
+```
+用户名：admin
+密码：  admin123456
+```
+
+> **首次登录后请立即修改密码。** 使用默认密码启动时后端会在日志中打印告警。
+
+### 4. 接入网关
+
+在「系统管理 → 网关实例」中登记网关地址（如 `http://localhost:18080`），并确保：
+
+- 管理端 `GATEWAY_INTERNAL_TOKEN` 与网关 `MCP_GATEWAY_INTERNAL_TOKEN` **完全一致**；
+- 网关可被管理端访问到 `/internal/gateway/**`。
+
+### 5. 生产打包
+
+```bash
+# 后端
+cd xingshu-admin/xingshu-admin-service
+mvn clean package -DskipTests
+
+# 前端
+cd ../xingshu-admin-web
+pnpm build        # 产物在 dist/，交由 Nginx 同源反代
+```
+
+---
+
+## 配置
+
+所有密钥通过环境变量注入，**禁止入库明文、禁止下发前端**。
+
+### 认证
+
+| 变量 | 说明 | 默认 |
+|---|---|---|
+| `AUTH_MODE` | `local` / `sso` / `none` | `local` |
+| `BOOTSTRAP_ADMIN_ENABLED` | 首次启动创建引导管理员 | `true` |
+| `BOOTSTRAP_ADMIN_USERNAME` / `_PASSWORD` / `_EMAIL` / `_NAME` | 引导管理员信息 | `admin` / `admin123456` |
+| `SSO_BASE_URL` / `SSO_APP_ID` / `SSO_CLIENT_SECRET` | 仅 `sso` 模式需要 | 空 |
+| `JWT_SECRET` | HS256 密钥，**≥32 字节强随机** | dev 占位值 |
+| `ENV_TAG` | 顶栏环境徽章 | `TEST` |
+
+### 外部依赖
+
+| 变量 | 说明 | 默认 |
+|---|---|---|
+| `MYSQL_HOST` / `_PORT` / `_DATABASE` / `_USER` / `_PASSWORD` | MySQL | `localhost` / `3306` / `xingshu` / `root` / `root` |
+| `NACOS_SERVER_ADDR` | Nacos 地址，**留空视为未配置** | `http://localhost:8848` |
+| `NACOS_CONTEXT_PATH` | Nacos contextPath | `/nacos` |
+| `NACOS_CONSOLE_API_URL` | 分离部署时的控制台地址 | 自动推导 |
+| `NACOS_USER` / `NACOS_PASSWORD` | Nacos 账号 | `nacos` / `nacos` |
+| `NACOS_AUTH_ENABLED` | Nacos 未开鉴权时置 `false` | `true` |
+| `GATEWAY_INTERNAL_TOKEN` | 网关内部令牌 | `dev-internal-token` |
+| `YAPI_AES_KEY` | 来源凭证的加密口令（内部派生 32 字节密钥） | dev 占位值 |
+| `CORS_ALLOWED_ORIGINS` | 允许的前端来源 | `http://localhost:5173` |
+| `DB_TYPE` | MyBatis-Plus `DbType` | `MYSQL` |
+
+> `NACOS_CONTEXT_PATH` 配置成 `/` 会导致登录与 Console API 全部 404。
+
+---
+
+## 角色与权限
+
+三个内置角色（`sql/data.sql` 初始化）：
+
+| 角色 | 权限范围 |
+|---|---|
+| **admin** | 全部权限 + 用户/角色管理 + 网关实例管理 + 审计查询 |
+| **developer** | 服务/工具 CRUD、发布、接口导入、在线调试 |
+| **viewer** | 列表、详情、监控、审计查看 |
+
+```mermaid
+flowchart LR
+    U["请求"] --> F["JwtAuthenticationFilter<br/>解析 HS256 token"]
+    F --> B{"token 有效?"}
+    B -->|否| E401["401"]
+    B -->|是| C{"路径 + 方法<br/>匹配权限规则?"}
+    C -->|否| E403["403"]
+    C -->|是| S2["业务处理<br/>@Audited 记录审计"]
+    S2 --> R["Result 包装返回"]
+```
+
+**三种认证模式共用同一套 JWT 会话与 RBAC**，切换模式不需要改业务代码：
+
+- `local`：账号密码 + BCrypt，开箱即用；
+- `sso`：外部 OAuth2.0 授权码模式，首次登录按邮箱建档；
+- `none`：关闭认证，全部请求以匿名管理员执行 —— **仅限本地体验，禁止生产**。
+
+新增认证方式：实现 `AuthProvider` 接口注册为 Bean，`AuthService` 按 `mode()` 路由。
+
+**注意**：`POST /api/v1/auth/logout` 只把 token 加入**内存**黑名单，重启后端即清空；会话有效性最终以 JWT 过期时间为准。
+
+---
+
+## 数据模型
+
+8 张表，按职责分四组：
+
+```mermaid
+erDiagram
+    users ||--o{ user_roles : "拥有"
+    roles ||--o{ user_roles : "被分配"
+    users {
+        bigint id PK
+        varchar email UK
+        varchar username UK
+        varchar password_hash
+        varchar status
+        datetime last_login_at
+    }
+    roles {
+        bigint id PK
+        varchar code UK
+        varchar name
+    }
+    user_roles {
+        bigint id PK
+        bigint user_id FK
+        bigint role_id FK
+    }
+
+    gateway_instances {
+        bigint id PK
+        varchar name
+        varchar base_url UK
+        varchar env_tag
+        varchar status
+    }
+    service_bindings {
+        bigint id PK
+        varchar mcp_service_name UK
+        varchar backend_service_ref
+        varchar server_group
+        varchar owner
+    }
+    yapi_projects {
+        bigint id PK
+        varchar name
+        varchar source_type
+        varchar base_url
+        varchar token_cipher
+    }
+    import_drafts {
+        bigint id PK
+        bigint yapi_project_id FK
+        json draft_json
+        varchar status
+    }
+    audit_logs {
+        bigint id PK
+        varchar operator_email
+        varchar action
+        varchar target_type
+        varchar target_id
+        json detail
+        varchar result
+        bigint cost_ms
+    }
+
+    yapi_projects ||--o{ import_drafts : "产生"
+```
+
+| 分组 | 表 | 说明 |
+|---|---|---|
+| 权限 | `users` / `roles` / `user_roles` | 用户、角色、多对多关联 |
+| 运行态 | `gateway_instances` | 监控轮询与调试目标，`base_url` 唯一 |
+| 业务元数据 | `service_bindings` | 与 Nacos 按 `mcp_service_name` 关联，`server_group` 决定归属分组 |
+| 导入 | `yapi_projects` / `import_drafts` | 来源配置（凭证 AES 加密）+ 草稿（`DRAFT` → `PUBLISHED`） |
+| 审计 | `audit_logs` | `@Audited` 切面写入，参数已脱敏 |
+
+**升级脚本**（针对旧版本建库的环境，全新部署可跳过）：
+
+| 脚本 | 内容 |
+|---|---|
+| `upgrade-01-local-auth.sql` | `users` 增加 `username` / `password_hash`，启用 local 模式 |
+| `upgrade-02-api-doc-sources.sql` | `yapi_projects` 增加 `source_type` / `spec_url` / `auth_header`，`project_id` 允许为空 |
+| `upgrade-03-mcp-server-groups.sql` | `service_bindings` 增加 `server_group`，支持多虚拟 Server |
+
+---
+
+## API 概览
+
+统一响应包：
+
+```json
+{ "code": 0, "message": "success", "data": { } }
+```
+
+`code != 0` 即失败。错误码分段：
+
+| 段 | 含义 |
+|---|---|
+| `1001~1008` | 认证 / 权限 |
+| `2000~2020` | Nacos 交互（含 `2020` 注册中心未配置） |
+| `3000~3010` | YApi / 文档源（含 `3010` 文档源未配置） |
+| `4000~4003` | 参数 / 模版 / 工具名 / 草稿状态校验 |
+| `5000~5010` | 网关实例 / 调试会话 |
+| `9999` | 系统兜底 |
+
+| 模块 | 前缀 | 典型端点 |
+|---|---|---|
+| 认证 | `/api/v1` | `health`、`auth/config`、`auth/login`、`auth/me`、`auth/logout`、`auth/password`、`auth/sso/callback` |
+| 能力探测 | `/api/v1/capabilities` | 返回各 SPI 实现的 `{id, available, reason}` |
+| MCP 服务 | `/api/v1/mcp-services` | CRUD、`{name}/publish`、`/online`、`/offline` |
+| 工具 | `/api/v1/mcp-services/{name}/tools` | CRUD、`.../toggle` |
+| 模版 | `/api/v1/templates` | `validate` |
+| 接口导入 | `/api/v1/yapi` | `projects`、`cats`、`interfaces`、`import`、`drafts` |
+| 调试 | `/api/v1/debug` | `{instanceId}/tools`、`{instanceId}/call` |
+| 监控 | `/api/v1/monitor` | `overview`、`services/{name}`、`instances` |
+| 用户 | `/api/v1/users` | CRUD、重置密码、分配角色 |
+| 审计 | `/api/v1/audit-logs` | 分页检索 |
+| 实例 | `/api/v1/gateway-instances` | 读全员 / 写 admin |
+
+`GET /api/v1/capabilities` 是前端的入口依据：`apiDoc` 恒可用，`registry` 与 `serviceList` 取决于 Nacos 是否配置成功。
+
+---
+
+## 子模块
+
+| 目录 | 说明 |
+|---|---|
+| [`xingshu-admin-service`](xingshu-admin-service/README.md) | Spring Boot 后端，封装 Nacos / 导入管线 / 调试代理 / 指标聚合 |
+| [`xingshu-admin-web`](xingshu-admin-web/README.md) | Vue 3 前端，管理界面与设计规范 |
+| [`sql`](sql) | 建库建表与升级脚本 |
+
+---
+
+## 工程约定
+
+| 约定 | 说明 |
+|---|---|
+| **统一响应** | 所有接口包 `Result`，前端在 `api/http.ts` 统一解包 |
+| **密钥外置** | 仓库内不保存真实凭据；来源凭证 AES-256 加密入库 |
+| **审计切面** | 写操作标注 `@Audited`，参数经 `SensitiveDataMasker` 脱敏 |
+| **SPI 优先** | 业务层只依赖 `spi/` 接口，不直接引用实现类 |
+| **降级可读** | 依赖未配置返回业务错误码，不抛底层连接异常 |
+| **前端 token** | 全部 UI token 收敛在 `src/styles/tokens.css`，不改 Element Plus 源码 |
+
+---
+
+## 许可证
+
+[Apache License 2.0](LICENSE)
+
+第三方组件声明见 [NOTICE](NOTICE)。
