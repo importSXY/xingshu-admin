@@ -3,10 +3,10 @@
  * 服务详情（§3.1）：注册信息 / 版本列表 / 工具清单
  * 工具清单从 toolSpec.tools[] + toolSpec.toolsMeta[name] 解析
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh } from '@element-plus/icons-vue'
+import { CopyDocument, Plus, Refresh } from '@element-plus/icons-vue'
 import { serviceApi } from '@/api/service'
 import { debugApi } from '@/api/debug'
 import { monitorApi } from '@/api/monitor'
@@ -15,7 +15,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { display, nextVersion, timeText, versionText } from '@/utils/format'
 import { confirmByName, showOpResult } from '@/composables/operation'
-import type { DebugTool, McpServiceDetail } from '@/types'
+import type { DebugTool, McpServiceDetail, ServiceConnection } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -29,6 +29,7 @@ const loadError = ref('')
 async function load() {
   loading.value = true
   loadError.value = ''
+  connection.value = null
   try {
     detail.value = await serviceApi.detail(name.value)
   } catch {
@@ -217,6 +218,51 @@ async function onPublish() {
 function goTool(row: { name: string }) {
   router.push(`/service/${encodeURIComponent(name.value)}/tool/${encodeURIComponent(row.name)}`)
 }
+
+/* ================= 客户端接入信息 ================= */
+const connection = ref<ServiceConnection | null>(null)
+const connectionLoading = ref(false)
+
+async function loadConnection() {
+  if (connection.value || connectionLoading.value) return
+  connectionLoading.value = true
+  try {
+    connection.value = await serviceApi.connection(name.value)
+  } catch {
+    ElMessage.error('读取接入信息失败')
+  } finally {
+    connectionLoading.value = false
+  }
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'connect') loadConnection()
+})
+
+/** 通用 MCP 客户端配置（Claude Desktop / Cursor / Cline 等均可直接用 url + type） */
+const clientConfig = computed(() =>
+  JSON.stringify(
+    {
+      mcpServers: {
+        [`xingshu-${connection.value?.group ?? 'default'}`]: {
+          type: 'streamable-http',
+          url: connection.value?.candidates?.[0]?.url ?? ''
+        }
+      }
+    },
+    null,
+    2
+  )
+)
+
+async function copyText(text: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success(`${label}已复制`)
+  } catch {
+    ElMessage.warning('复制失败，请手动选择文本')
+  }
+}
 </script>
 
 <template>
@@ -266,6 +312,9 @@ function goTool(row: { name: string }) {
             <el-descriptions-item label="当前版本"><span class="mono">{{ currentVersion }}</span></el-descriptions-item>
             <el-descriptions-item label="工具数">{{ display(tools.length) }}</el-descriptions-item>
             <el-descriptions-item label="负责人">{{ display(detail.binding?.owner) }}</el-descriptions-item>
+            <el-descriptions-item label="网关分组">
+              <span class="mono">{{ detail.binding?.serverGroup || 'default' }}</span>
+            </el-descriptions-item>
             <el-descriptions-item label="状态">
               <span :class="isOnline ? 'text-success' : 'text-tertiary'">{{ isOnline ? '● 在线' : '○ 未上线' }}</span>
             </el-descriptions-item>
@@ -342,6 +391,77 @@ function goTool(row: { name: string }) {
             </template>
           </el-table>
         </el-tab-pane>
+
+        <!-- 客户端接入 -->
+        <el-tab-pane label="客户端接入" name="connect">
+          <div v-loading="connectionLoading" class="connect-pane">
+            <el-alert
+              v-if="connection && !connection.online"
+              type="warning"
+              :closable="false"
+              show-icon
+              title="该服务尚未上线"
+              description="未上线的服务不会出现在网关的工具列表中。请先点击右上角「上线服务」，再让客户端连接。"
+              style="margin-bottom: var(--space-4)"
+            />
+            <template v-if="connection">
+              <el-descriptions :column="2" border>
+                <el-descriptions-item label="虚拟 Server 分组">
+                  <span class="mono">{{ connection.group }}</span>
+                </el-descriptions-item>
+                <el-descriptions-item label="传输协议">
+                  <span class="mono">{{ connection.transport }}</span>
+                </el-descriptions-item>
+                <el-descriptions-item label="端点路径">
+                  <span class="mono">{{ connection.endpoint }}</span>
+                  <el-button link type="primary" :icon="CopyDocument" @click="copyText(connection.endpoint, '端点')">复制</el-button>
+                </el-descriptions-item>
+                <el-descriptions-item label="工具名前缀">
+                  <span class="mono">{{ connection.toolPrefix }}</span>
+                </el-descriptions-item>
+              </el-descriptions>
+
+              <p class="connect-hint">{{ connection.hint }}</p>
+
+              <h4 class="connect-title">客户端配置（可直接粘贴到 mcp.json）</h4>
+              <pre class="connect-code">{{ clientConfig }}</pre>
+              <el-button size="small" :icon="CopyDocument" @click="copyText(clientConfig, '配置')">复制配置</el-button>
+
+              <h4 class="connect-title">网关实例地址</h4>
+              <el-table :data="connection.candidates" size="small">
+                <el-table-column label="实例" prop="name" min-width="120" />
+                <el-table-column label="环境" width="100">
+                  <template #default="{ row }">{{ display(row.envTag) }}</template>
+                </el-table-column>
+                <el-table-column label="连接地址" min-width="280">
+                  <template #default="{ row }">
+                    <span class="mono">{{ row.url }}</span>
+                    <el-button link type="primary" :icon="CopyDocument" @click="copyText(row.url, '地址')">复制</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <EmptyState title="暂无可用网关实例" desc="请先在「网关实例」中添加并启用实例。" />
+                </template>
+              </el-table>
+
+              <h4 class="connect-title">工具名对照（网关侧）</h4>
+              <el-table :data="connection.tools" size="small">
+                <el-table-column label="控制台工具名" prop="name" min-width="160">
+                  <template #default="{ row }"><span class="mono">{{ row.name }}</span></template>
+                </el-table-column>
+                <el-table-column label="网关暴露名" min-width="240">
+                  <template #default="{ row }"><span class="mono">{{ row.exposedName }}</span></template>
+                </el-table-column>
+                <el-table-column label="描述" prop="description" min-width="200">
+                  <template #default="{ row }"><span class="text-secondary">{{ display(row.description) }}</span></template>
+                </el-table-column>
+                <template #empty>
+                  <EmptyState title="暂无已启用的工具" />
+                </template>
+              </el-table>
+            </template>
+          </div>
+        </el-tab-pane>
       </el-tabs>
     </template>
 
@@ -378,5 +498,29 @@ function goTool(row: { name: string }) {
 }
 .latest-tag {
   margin-left: var(--space-2);
+}
+.connect-pane {
+  padding-top: var(--space-2);
+}
+.connect-hint {
+  margin: var(--space-3) 0 var(--space-5);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.connect-title {
+  margin: var(--space-5) 0 var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.connect-code {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-4);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-card);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-x: auto;
+  white-space: pre;
 }
 </style>

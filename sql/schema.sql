@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS `service_bindings` (
     `owner`               VARCHAR(128) NOT NULL DEFAULT '' COMMENT '负责人 email',
     `tags`                VARCHAR(512) NOT NULL DEFAULT '' COMMENT '标签（逗号分隔）',
     `biz_desc`            VARCHAR(512) NOT NULL DEFAULT '' COMMENT '业务描述',
+    `server_group`        VARCHAR(64)  NOT NULL DEFAULT 'default' COMMENT '网关虚拟 MCP Server 分组（default 端点 /mcp，其余 /mcp/{group}）',
     `created_by`          VARCHAR(128) NOT NULL DEFAULT '' COMMENT '创建人 email',
     `created_at`          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at`          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',

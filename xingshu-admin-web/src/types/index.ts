@@ -96,6 +96,21 @@ export interface ServiceBinding {
   /** 逗号分隔字符串 */
   tags?: string
   bizDesc?: string
+  /** 网关虚拟 MCP Server 分组：default 端点 /mcp，其余 /mcp/{group} */
+  serverGroup?: string
+}
+
+/** 客户端接入信息（GET /mcp-services/{name}/connection） */
+export interface ServiceConnection {
+  name: string
+  group: string
+  endpoint: string
+  transport: string
+  online: boolean
+  toolPrefix: string
+  tools: Array<{ name: string; exposedName: string; description?: string }>
+  candidates: Array<{ instanceId: number; name: string; envTag?: string; url: string }>
+  hint: string
 }
 
 /** 服务列表项（替换旧 McpServiceSummary） */
@@ -111,6 +126,8 @@ export interface ServiceListItem {
   /** 逗号分隔字符串 */
   tags?: string
   bizDesc?: string
+  /** 所属虚拟 MCP Server 分组，空 = default */
+  serverGroup?: string
   allVersions?: string[]
 }
 
@@ -158,6 +175,7 @@ export interface ServiceSavePayload {
     owner?: string
     tags?: string
     bizDesc?: string
+    serverGroup?: string
   }
   toolSpecification?: {
     tools: Array<{ name: string; description?: string; inputSchema?: JsonSchema }>

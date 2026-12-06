@@ -69,6 +69,8 @@ public final class ServiceModels {
         private String owner;
         private String tags;
         private String bizDesc;
+        /** 网关虚拟 MCP Server 分组，空 = default（端点 /mcp） */
+        private String serverGroup;
     }
 
     @Data
@@ -128,6 +130,8 @@ public final class ServiceModels {
         private String owner;
         private String tags;
         private String bizDesc;
+        /** 网关虚拟 MCP Server 分组，空 = default */
+        private String serverGroup;
         private List<String> allVersions;
     }
 }
