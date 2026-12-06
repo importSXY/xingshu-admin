@@ -63,6 +63,17 @@ public class GatewayInternalClient {
         }
     }
 
+    /** /internal/gateway/servers → 虚拟 Server 分组快照（调试用来定位工具所属端点）。 */
+    public JsonNode fetchServers(GatewayInstance instance) {
+        String raw = get(instance, "/internal/gateway/servers");
+        try {
+            JsonNode node = objectMapper.readTree(raw == null ? "[]" : raw);
+            return node.has("data") ? node.get("data") : node;
+        } catch (Exception e) {
+            throw new BizException(ErrorCode.GATEWAY_ERROR, "解析网关分组端点失败: " + e.getMessage());
+        }
+    }
+
     /** /internal/gateway/tools → 运行时真实工具集（调试对账用）。 */
     public JsonNode fetchTools(GatewayInstance instance) {
         String raw = get(instance, "/internal/gateway/tools");

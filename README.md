@@ -565,6 +565,15 @@ erDiagram
 
 ---
 
+## 安全默认值
+
+本项目采用 dev / prod 双 profile：
+
+- **dev（默认）**：内置弱口令/弱密钥以便一键体验，启动时打印醒目安全告警；
+- **prod**：`JWT_SECRET`、`GATEWAY_INTERNAL_TOKEN`、`YAPI_AES_KEY`、`MYSQL_PASSWORD`、`NACOS_PASSWORD`、`BOOTSTRAP_ADMIN_PASSWORD` 缺失或仍为默认值时**拒绝启动**；`AUTH_MODE=none` 与 CORS 通配 `*` 同样拒绝。
+
+生产部署请先阅读 [SECURITY.md](SECURITY.md)，设置 `SPRING_PROFILES_ACTIVE=prod` 并注入真实密钥。
+
 ## 许可证
 
 [Apache License 2.0](LICENSE)

@@ -2,7 +2,6 @@ package com.xingshu.mcp.admin.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xingshu.mcp.admin.common.ErrorCode;
-import com.xingshu.mcp.admin.common.Result;
 import com.xingshu.mcp.admin.system.entity.User;
 import com.xingshu.mcp.admin.system.mapper.UserMapper;
 import com.xingshu.mcp.admin.system.service.UserRoleService;
@@ -14,7 +13,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -23,7 +21,6 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
@@ -81,7 +78,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         } catch (Exception e) {
             SecurityContextHolder.clearContext();
-            writeUnauthorized(response);
+            AuthResponses.write(response, objectMapper,
+                    HttpServletResponse.SC_UNAUTHORIZED, ErrorCode.UNAUTHORIZED);
             return;
         }
         chain.doFilter(request, response);
@@ -130,11 +128,4 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 
-    private void writeUnauthorized(HttpServletResponse response) throws IOException {
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.getWriter().write(objectMapper.writeValueAsString(
-                Result.error(ErrorCode.UNAUTHORIZED.getCode(), ErrorCode.UNAUTHORIZED.getDefaultMessage())));
-    }
 }

@@ -2,12 +2,10 @@ package com.xingshu.mcp.admin.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xingshu.mcp.admin.common.ErrorCode;
-import com.xingshu.mcp.admin.common.Result;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -19,8 +17,6 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfigurationSource;
 
 import jakarta.servlet.http.HttpServletResponse;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
 /**
  * 安全过滤链：无状态 JWT；白名单仅健康检查与登录相关端点；
@@ -37,7 +33,8 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final AuthProperties authProperties;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    /** 复用 Spring 容器内的 ObjectMapper，保证与全局 JSON 配置一致。 */
+    private final ObjectMapper objectMapper;
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
@@ -61,11 +58,11 @@ public class SecurityConfig {
 
         http.exceptionHandling(eh -> eh
                         .authenticationEntryPoint((req, res, ex) ->
-                                writeJson(res, HttpServletResponse.SC_UNAUTHORIZED,
-                                        ErrorCode.UNAUTHORIZED.getCode(), ErrorCode.UNAUTHORIZED.getDefaultMessage()))
+                                AuthResponses.write(res, objectMapper,
+                                        HttpServletResponse.SC_UNAUTHORIZED, ErrorCode.UNAUTHORIZED))
                         .accessDeniedHandler((req, res, ex) ->
-                                writeJson(res, HttpServletResponse.SC_FORBIDDEN,
-                                        ErrorCode.FORBIDDEN.getCode(), ErrorCode.FORBIDDEN.getDefaultMessage())))
+                                AuthResponses.write(res, objectMapper,
+                                        HttpServletResponse.SC_FORBIDDEN, ErrorCode.FORBIDDEN)))
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
@@ -74,12 +71,5 @@ public class SecurityConfig {
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
-    }
-
-    private void writeJson(HttpServletResponse response, int httpStatus, int code, String message) throws IOException {
-        response.setStatus(httpStatus);
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.getWriter().write(objectMapper.writeValueAsString(Result.error(code, message)));
     }
 }

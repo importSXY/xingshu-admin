@@ -308,7 +308,7 @@ public class McpServiceService {
         McpServerDetail detail = requireDetail(name, null);
         String group = resolveGroup(name);
         String endpoint = ServiceListPublisher.endpointOf(group);
-        String toolPrefix = name + "_tools_";
+        String toolPrefix = name + ToolNameValidator.TOOLS_SEPARATOR;
 
         List<Map<String, Object>> tools = new ArrayList<>();
         ToolSpecification ts = detail.getToolSpec();
@@ -741,7 +741,7 @@ public class McpServiceService {
         try {
             JsonNode tools = internalClient.fetchTools(instance);
             boolean has = false;
-            String prefix = name + "_tools_";
+            String prefix = name + ToolNameValidator.TOOLS_SEPARATOR;
             if (tools != null && tools.isArray()) {
                 for (JsonNode tool : tools) {
                     JsonNode toolName = tool.get("name");

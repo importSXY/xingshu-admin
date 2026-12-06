@@ -6,7 +6,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Clock, CopyDocument, Cpu } from '@element-plus/icons-vue'
+import { Clock, CopyDocument, Cpu, Refresh } from '@element-plus/icons-vue'
 import { debugApi } from '@/api/debug'
 import { useAppStore } from '@/stores/app'
 import MonacoEditor from '@/components/MonacoEditor.vue'
@@ -206,21 +206,27 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
-watch(instanceId, async () => {
+watch(instanceId, () => {
   tools.value = []
   current.value = null
   result.value = null
+  loadTools()
+})
+
+/** 拉取运行时工具；可手动刷新（发布后无需重进页面） */
+async function loadTools() {
   if (!instanceId.value) return
   toolsLoading.value = true
   try {
     const data = await debugApi.tools(instanceId.value)
     tools.value = Array.isArray(data) ? data : ((data as { tools?: DebugTool[] })?.tools ?? [])
   } catch (e) {
-    ElMessage.error('拉取运行时工具失败（来源：网关）')
+    const detail = e instanceof Error && e.message ? `：${e.message}` : ''
+    ElMessage.error(`拉取运行时工具失败${detail}`)
   } finally {
     toolsLoading.value = false
   }
-})
+}
 </script>
 
 <template>
@@ -249,7 +255,17 @@ watch(instanceId, async () => {
     <div class="debug-body">
       <!-- 左：工具树 -->
       <aside class="col col-tools">
-        <el-input v-model="keyword" placeholder="过滤工具" clearable style="margin-bottom: var(--space-3)" />
+        <div class="tools-head">
+          <el-input v-model="keyword" placeholder="过滤工具" clearable />
+          <el-button
+            circle
+            :loading="toolsLoading"
+            title="刷新工具列表"
+            @click="loadTools"
+          >
+            <el-icon v-if="!toolsLoading"><Refresh /></el-icon>
+          </el-button>
+        </div>
         <el-skeleton v-if="toolsLoading" :rows="5" animated />
         <template v-else>
           <div v-for="g in groupedTools" :key="g.group" class="tool-group">
@@ -267,7 +283,11 @@ watch(instanceId, async () => {
               {{ t.name.includes('_tools_') ? t.name.split('_tools_')[1] : t.name }}
             </div>
           </div>
-          <EmptyState v-if="!groupedTools.length" title="运行时无工具" desc="请先在网关上线服务。" />
+          <EmptyState
+            v-if="!groupedTools.length"
+            title="运行时无工具"
+            desc="请确认服务已上线并发布到网关分组（default → /mcp，其余 → /mcp/{分组}）。"
+          />
         </template>
       </aside>
 
@@ -430,6 +450,11 @@ watch(instanceId, async () => {
 .col-tools {
   border-right: 1px solid var(--border-default);
   background: var(--bg-elevated);
+}
+.tools-head {
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
 }
 .col-form {
   background: var(--bg-canvas);

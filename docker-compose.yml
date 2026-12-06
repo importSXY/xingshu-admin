@@ -92,6 +92,8 @@ services:
       # --- 接口来源凭证的加密口令 ---
       YAPI_AES_KEY: ${YAPI_AES_KEY:?YAPI_AES_KEY is required}
 
+      # 默认 dev：本地体验可直接启动；生产请替换全部 dev-only 值后设为 prod
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
       SERVER_PORT: "8081"
       TZ: Asia/Shanghai
     ports:

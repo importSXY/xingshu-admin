@@ -1,6 +1,7 @@
 package com.xingshu.mcp.admin.monitor;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.xingshu.mcp.admin.common.ToolNameValidator;
 import com.xingshu.mcp.admin.monitor.InstanceSnapshotHolder.InstanceState;
 import com.xingshu.mcp.admin.monitor.InstanceSnapshotHolder.TimestampedMetrics;
 import com.xingshu.mcp.admin.monitor.model.MetricsRow;
@@ -190,7 +191,7 @@ public class MonitorService {
 
     /** 注册工具名 {service}_tools_{tool} → 服务名；格式不匹配返回 null。 */
     private static String serviceOf(String registeredName) {
-        int idx = registeredName.indexOf("_tools_");
+        int idx = registeredName.indexOf(ToolNameValidator.TOOLS_SEPARATOR);
         return idx > 0 ? registeredName.substring(0, idx) : null;
     }
 
