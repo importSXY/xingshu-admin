@@ -31,7 +31,9 @@ const form = ref({
   version: '1.0.0',
   owner: '',
   bizDesc: '',
-  tags: [] as string[]
+  tags: [] as string[],
+  /** 网关虚拟 MCP Server 分组：default → /mcp，其余 → /mcp/{group}；空 = default */
+  serverGroup: ''
 })
 
 const endpoint = ref({
@@ -193,7 +195,8 @@ onMounted(async () => {
       owner: d.binding?.owner ?? '',
       bizDesc: d.binding?.bizDesc ?? '',
       // binding.tags 是逗号串，转数组
-      tags: d.binding?.tags ? d.binding.tags.split(',').map((t) => t.trim()).filter(Boolean) : []
+      tags: d.binding?.tags ? d.binding.tags.split(',').map((t) => t.trim()).filter(Boolean) : [],
+      serverGroup: d.binding?.serverGroup ?? ''
     }
     if (d.endpointSpec) {
       // Nacos 官方结构：endpointSpec = { type, data: {...} }
@@ -258,11 +261,16 @@ onBeforeRouteLeave(async () => {
 })
 
 /* ---- 步骤校验 ---- */
+/** 分组名规则与后端 ServiceListPublisher 保持一致：字母/数字开头，字母数字下划线中划线，≤64 */
+const groupValid = computed(
+  () => !form.value.serverGroup || /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(form.value.serverGroup)
+)
 const step1Valid = computed(
   () =>
     /^[a-zA-Z0-9_-]+$/.test(form.value.name) &&
     /^\d+\.\d+\.\d+$/.test(form.value.version) &&
-    !!form.value.description?.trim()
+    !!form.value.description?.trim() &&
+    groupValid.value
 )
 const step2Valid = computed(() =>
   endpoint.value.type === 'REF'
@@ -274,6 +282,10 @@ const step2Valid = computed(() =>
 )
 
 function next() {
+  if (step.value === 1 && !groupValid.value) {
+    ElMessage.warning('网关分组仅允许字母/数字/下划线/中划线，以字母或数字开头，最长 64 字符')
+    return
+  }
   if (step.value === 1 && !step1Valid.value) {
     ElMessage.warning('请完整填写基本信息（名称仅允许字母/数字/下划线/中划线，版本号如 1.0.0，无需 v 前缀）')
     return
@@ -304,7 +316,10 @@ async function submit() {
       },
       owner: form.value.owner || undefined,
       bizDesc: form.value.bizDesc || undefined,
-      tags: form.value.tags.length ? form.value.tags : undefined
+      tags: form.value.tags.length ? form.value.tags : undefined,
+      // 显式回传 default：编辑时清空分组需要把服务从其它端点挪回 /mcp，
+      // 若省略该字段后端会沿用旧值，导致无法改回默认组
+      serverGroup: form.value.serverGroup.trim() || 'default'
     }
     if (isEdit.value) {
       await serviceApi.update(serviceName.value, payload)
@@ -374,6 +389,15 @@ const endpointSummary = computed(() =>
         </el-form-item>
         <el-form-item label="标签">
           <el-select v-model="form.tags" multiple filterable allow-create default-first-option placeholder="回车创建标签" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="网关分组">
+          <el-input v-model="form.serverGroup" placeholder="default" class="mono-input" style="width: 240px" />
+          <p class="form-tip">
+            决定客户端从哪个 MCP 端点看到本服务工具：留空或 default → <span class="mono">/mcp</span>，其余 → <span class="mono">/mcp/{分组}</span>
+          </p>
+          <p v-if="!groupValid" class="form-tip text-warning">
+            仅允许字母/数字/下划线/中划线，以字母或数字开头，最长 64 字符
+          </p>
         </el-form-item>
       </el-form>
     </div>
@@ -498,6 +522,12 @@ const endpointSummary = computed(() =>
         </el-descriptions-item>
         <el-descriptions-item label="版本号"><span class="mono">{{ form.version }}</span></el-descriptions-item>
         <el-descriptions-item label="负责人">{{ form.owner || '--' }}</el-descriptions-item>
+        <el-descriptions-item label="网关分组">
+          <span class="mono">{{ form.serverGroup.trim() || 'default' }}</span>
+          <span class="form-tip" style="margin-left: var(--space-2)">
+            客户端端点 <span class="mono">{{ form.serverGroup.trim() && form.serverGroup.trim() !== 'default' ? `/mcp/${form.serverGroup.trim()}` : '/mcp' }}</span>
+          </span>
+        </el-descriptions-item>
         <el-descriptions-item label="端点"><span class="mono">{{ endpointSummary }}</span></el-descriptions-item>
       </el-descriptions>
     </div>
