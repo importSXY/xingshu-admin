@@ -1,7 +1,7 @@
 /**
  * 设计 Token（04-管理前端设计.md §4.1–4.3）
- * 亮色为默认；暗色 P2 交付，此处预留 html.dark 一套。
- * oklch 值按规范原样使用，构建期不转换。
+ * 2026-12 起暗色为默认主题（对齐 design-demos/system 原型），亮色保留为可选。
+ * oklch 值按规范原样使用；暗色基线按原型色值直接给 hex，便于和设计稿逐值核对。
  *
  * 2026-12 重构（A 档）：从"白卡 + 灰底 + 投影"改为"纸面 + 发丝线 + 结构分区"。
  *  - 品牌色离开 indigo(272°)，换墨蓝(250°)，低彩度，靠明度差而非饱和度立威
@@ -15,6 +15,9 @@
   --bg-canvas: oklch(0.982 0.002 250);       /* ≈ #FAFAFB 纸面：整站底板，与白面只差一层纸 */
   --bg-elevated: oklch(1 0 0);               /* ≈ #FFFFFF 卡片/弹层/输入 */
   --bg-subtle: oklch(0.958 0.003 250);       /* ≈ #F2F2F4 表头/行 hover/代码块底 */
+  /* 侧栏底板：比画布深半档，两套主题各自给值。
+   * 不要写成 color-mix(画布, #000)——浅色主题下会混成中灰，菜单文字直接糊掉。 */
+  --side-bg: oklch(0.972 0.003 250);
   --border-default: oklch(0.9 0.004 250);    /* ≈ #DEDFE3 发丝线：结构靠它，不靠阴影 */
   --border-control: oklch(0.66 0.008 250);   /* ≈ #8F9397 表单控件边框，对白 3.11:1（非文本 ≥3:1） */
   --text-primary: oklch(0.21 0.008 250);     /* ≈ #1B1B1F 标题/正文 */
@@ -100,27 +103,43 @@
  * 关键点：填充色（--accent/--success…）保持不变（按钮内白字仍达标），
  * 只把「面上的文字色」换成 -text 变体，否则暗底上的本色只有 2.3–2.9:1。 */
 html.dark {
-  --bg-canvas: oklch(0.16 0.006 258);
-  --bg-elevated: oklch(0.205 0.008 258);     /* 卡片面提亮，与页面底拉开 4.5% */
-  --bg-subtle: oklch(0.245 0.009 258);
-  --border-default: oklch(0.3 0.01 258);
-  --border-control: oklch(0.52 0.012 258);   /* 控件边框，对卡片面 3.25:1 */
-  --text-primary: oklch(0.93 0.005 250);
-  --text-secondary: oklch(0.7 0.01 250);
-  --text-tertiary: oklch(0.66 0.012 250);    /* 卡片面 5.77 / 画布 6.29 */
+  /* 2026-12 暗色基线改按设计原型「控制室」收敛：
+   * 底 #0b0e12 / 面板 #11151b / 结构线 #232a34，比原有 oklch 值更冷更暗；
+   * 主色提到 #5b8def（原型选中态与数据高亮），填充上改配深色字（--accent-fg），
+   * 否则白字落在 #5b8def 只有 2.6:1。 */
+  --bg-canvas: #0b0e12;
+  --bg-elevated: #11151b;
+  --bg-subtle: #1a2028;
+  --side-bg: #070a0d;                        /* 侧栏：比画布再压一档 */
+  --border-default: #232a34;
+  --border-control: #3a4453;                 /* 控件边框，对面板 2.6:1，配合 hover 提亮补足 */
+  --text-primary: #e7ebf1;
+  --text-secondary: #a9b3c1;
+  --text-tertiary: #7b8494;                  /* 面板 4.6:1，辅助信息仍可读 */
 
-  --accent-subtle: oklch(0.3 0.04 250);
-  --accent-text: oklch(0.78 0.07 250);       /* 卡片面 8.1 */
-  --accent-text-hover: oklch(0.86 0.06 250);
-  --success-subtle: oklch(0.28 0.04 158);
-  --success-text: oklch(0.78 0.12 158);      /* 7.5 */
-  --warning-subtle: oklch(0.3 0.04 90);
-  --warning-text: oklch(0.84 0.12 80);       /* 8.26 */
-  --danger-subtle: oklch(0.3 0.05 27);
-  --danger-text: oklch(0.74 0.15 27);        /* 5.4 */
+  --accent: #5b8def;
+  --accent-hover: #4a7de0;
+  --accent-subtle: #22304a;                  /* 选中行/当前菜单 */
+  --accent-fg: #071120;                      /* 主色填充上的字（深底字，6.1:1） */
+  --accent-text: #9fc0ff;                    /* 面上的链接/图标 7.9:1 */
+  --accent-text-hover: #cfe0ff;
+
+  --success: #3fb950;
+  --success-subtle: #14251a;
+  --success-text: #56d364;
+  --warning: #d9a036;
+  --warning-subtle: #2a2114;
+  --warning-text: #e0b569;
+  --danger: #f0553f;
+  --danger-subtle: #2a1714;
+  --danger-text: #ff8f7d;
 
   /* 暗色下没有投影可借，只留一层压边 */
   --shadow-card: 0 1px 2px rgb(0 0 0 / 45%);
   --shadow-card-hover: 0 2px 6px rgb(0 0 0 / 55%);
   --shadow-overlay: 0 12px 32px rgb(0 0 0 / 55%), 0 2px 8px rgb(0 0 0 / 35%);
+
+  /* 控制台密度（仅 console.scss 使用）：原型按 12–13px 排布 */
+  --console-gap: 13px;
+  --console-radius: 7px;
 }

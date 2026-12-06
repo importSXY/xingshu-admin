@@ -69,6 +69,13 @@ html.dark {
   --el-color-primary-light-8: color-mix(in oklch, var(--accent), black 74%);
   --el-mask-color: rgb(0 0 0 / 65%);
 }
+/* 主色填充（#5b8def）上白字仅 2.6:1，改配深底字 */
+html.dark .el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
+  --el-button-text-color: var(--accent-fg);
+  --el-button-hover-text-color: var(--accent-fg);
+  --el-button-active-text-color: var(--accent-fg);
+}
+
 /* 文字型主色按钮在暗底上要提亮，否则文字只有 2.8:1 */
 html.dark .el-button.is-link.el-button--primary,
 html.dark .el-button.is-text.el-button--primary {

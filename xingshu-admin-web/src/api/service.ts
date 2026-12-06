@@ -1,5 +1,5 @@
 /** 服务 API（§8：GET/POST/PUT/DELETE /mcp-services、publish、online/offline） */
-import { del, get, post, put } from './http'
+import { del, get, post, put, type RequestOptions } from './http'
 import type {
   ImportExecuteResult,
   ImportValidateResult,
@@ -64,8 +64,8 @@ export const serviceApi = {
   online: (name: string) => post<OnlineOfflineResult>(`/mcp-services/${encodeURIComponent(name)}/online`),
   offline: (name: string) => post<OnlineOfflineResult>(`/mcp-services/${encodeURIComponent(name)}/offline`),
   /** 客户端接入信息：分组、端点、实例 URL、网关侧工具名 */
-  connection: (name: string) =>
-    get<ServiceConnection>(`/mcp-services/${encodeURIComponent(name)}/connection`),
+  connection: (name: string, opts?: RequestOptions) =>
+    get<ServiceConnection>(`/mcp-services/${encodeURIComponent(name)}/connection`, undefined, opts),
   /** REF 端点下拉：Nacos 命名服务候选 */
   namingServices: (keyword?: string) =>
     get<Array<{ namespaceId: string; groupName: string; serviceName: string }>>('/mcp-services/naming-services', {

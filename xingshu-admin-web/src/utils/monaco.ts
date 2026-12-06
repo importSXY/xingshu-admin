@@ -32,9 +32,17 @@ export function setupMonaco() {
   configured = true
 }
 
-/** 统一的编辑器主题：与设计 token 对齐（亮色） */
+/** 统一的编辑器主题：与设计 token 对齐（亮/暗各一套，随应用主题切换） */
+export const MONACO_LIGHT = 'console-light'
+export const MONACO_DARK = 'console-dark'
+
+/** 当前应用是否深色主题 */
+export function isDarkTheme(): boolean {
+  return document.documentElement.classList.contains('dark')
+}
+
 export function defineConsoleTheme() {
-  monaco.editor.defineTheme('console-light', {
+  monaco.editor.defineTheme(MONACO_LIGHT, {
     base: 'vs',
     inherit: true,
     rules: [
@@ -48,6 +56,22 @@ export function defineConsoleTheme() {
       'editor.lineHighlightBackground': '#F4F4F6',
       'editor.selectionBackground': '#EEEFFB',
       'editorGutter.background': '#FCFCFD'
+    }
+  })
+  monaco.editor.defineTheme(MONACO_DARK, {
+    base: 'vs-dark',
+    inherit: true,
+    rules: [
+      { token: 'delimiter', foreground: '9DB2FF', fontStyle: 'bold' },
+      { token: 'variable', foreground: '6FD5C6' },
+      { token: 'type', foreground: 'E3A765' }
+    ],
+    colors: {
+      'editor.background': '#0E1116',
+      'editorLineNumber.foreground': '#5A6070',
+      'editor.lineHighlightBackground': '#151A21',
+      'editor.selectionBackground': '#1E2A44',
+      'editorGutter.background': '#0E1116'
     }
   })
 }

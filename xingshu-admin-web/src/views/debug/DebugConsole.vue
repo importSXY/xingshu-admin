@@ -1,73 +1,151 @@
 <script setup lang="ts">
 /**
- * 在线调试台（§3.4 / §4.6 线框）
- * 三栏：实例选择 + 工具树 ｜ 按 inputSchema 动态渲染参数表单 ｜ 结果面板
- * 快捷键：⌘/Ctrl+Enter 触发调用；localStorage 保留最近 20 条历史
+ * 在线调试（原型 04）
+ * 布局：左侧工具清单 ｜ 右侧「工具详情 + 试调参数 + 响应」+ 底部调试记录
+ * 数据：GET /debug/{instanceId}/tools（运行时 tools/list）、POST /debug/{instanceId}/call
+ * 指标：/monitor/overview 的 topTools，用于工具行的调用量与成功率
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { CircleCheckFilled, CircleCloseFilled, Clock, CopyDocument, Cpu, Refresh } from '@/components/icons'
 import { debugApi } from '@/api/debug'
+import { monitorApi } from '@/api/monitor'
 import { useAppStore } from '@/stores/app'
-import MonacoEditor from '@/components/MonacoEditor.vue'
-import EmptyState from '@/components/EmptyState.vue'
-import { latencyText, timeText } from '@/utils/format'
-import type { DebugCallResult, DebugHistoryItem, DebugTool, JsonSchema } from '@/types'
+import { formatNumber, latencyText, timeText } from '@/utils/format'
+import { highlightJson } from '@/utils/highlight'
+import type { DebugCallResult, DebugHistoryItem, DebugTool, JsonSchema, MonitorOverview } from '@/types'
 
 const app = useAppStore()
 const HISTORY_KEY = 'mcp_admin_debug_history'
 
-/* ---- 实例与工具树 ---- */
+/* ---- 实例 ---- */
 const instanceId = ref<number | null>(null)
+const currentInst = computed(() => app.instances.find((i) => i.id === instanceId.value) ?? null)
+
+/* ---- 工具清单 ---- */
 const tools = ref<DebugTool[]>([])
 const toolsLoading = ref(false)
 const keyword = ref('')
 
-/** 工具按服务分组（运行时注册名 {service}_tools_{tool}） */
+/** 运行时工具名形如 {service}_tools_{tool}，按前缀分组 */
+function groupOf(name: string): string {
+  const i = name.indexOf('_tools_')
+  return i > 0 ? name.slice(0, i) : 'default'
+}
+function shortName(name: string): string {
+  const i = name.indexOf('_tools_')
+  return i > 0 ? name.slice(i + 7) : name
+}
+
 const groupedTools = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
   const map = new Map<string, DebugTool[]>()
   for (const t of tools.value) {
-    const idx = t.name.indexOf('_tools_')
-    const group = idx > 0 ? t.name.slice(0, idx) : '未分组'
-    const list = map.get(group) ?? []
+    if (kw && !`${t.name} ${t.description ?? ''}`.toLowerCase().includes(kw)) continue
+    const list = map.get(groupOf(t.name)) ?? []
     list.push(t)
-    map.set(group, list)
+    map.set(groupOf(t.name), list)
   }
-  const kw = keyword.value.trim().toLowerCase()
-  const entries = [...map.entries()].map(([g, list]) => ({
-    group: g,
-    tools: kw ? list.filter((t) => t.name.toLowerCase().includes(kw) || (t.description ?? '').toLowerCase().includes(kw)) : list
-  }))
-  return entries.filter((g) => g.tools.length)
+  return [...map.entries()]
+    .map(([group, list]) => ({ group, tools: list }))
+    .sort((a, b) => a.group.localeCompare(b.group))
 })
 
-/* ---- 选中工具与参数表单 ---- */
+/* ---- 工具指标（来自监控概览） ---- */
+const overview = ref<MonitorOverview | null>(null)
+const statsMap = computed(() => new Map((overview.value?.topTools ?? []).map((t) => [t.toolName, t])))
+
+function statOf(name: string) {
+  return statsMap.value.get(name)
+}
+function rateOf(name: string): number | null {
+  return statOf(name)?.successRate ?? null
+}
+function chipOf(name: string): string {
+  const r = rateOf(name)
+  if (r == null) return '·'
+  return r >= 99 ? 'OK' : 'WARN'
+}
+function chipClass(name: string): string {
+  const r = rateOf(name)
+  if (r == null) return ''
+  return r >= 99 ? 'ok' : 'warn'
+}
+function listMeta(name: string): string {
+  const s = statOf(name)
+  if (!s) return '近 1h 无调用'
+  return `${formatNumber(s.total)} / h · ${s.successRate.toFixed(1)}%`
+}
+function detailMeta(name: string): string {
+  const s = statOf(name)
+  if (!s) return '近 1h 无调用'
+  return `近 1h ${formatNumber(s.total)} 次 · ${s.successRate.toFixed(1)}% · P95 ${latencyText(s.maxLatencyMs)}`
+}
+
+/* ---- 选中工具 ---- */
 const current = ref<DebugTool | null>(null)
 const scalarArgs = ref<Record<string, unknown>>({})
-const jsonArgs = ref<Record<string, string>>({}) // object/array 用 Monaco 编辑 JSON 文本
+const jsonArgs = ref<Record<string, string>>({})
 
-const properties = computed(() => current.value?.inputSchema?.properties ?? {})
+const properties = computed<Record<string, JsonSchema>>(() => current.value?.inputSchema?.properties ?? {})
 const requiredSet = computed(() => new Set(current.value?.inputSchema?.required ?? []))
+const requiredText = computed(() =>
+  (current.value?.inputSchema?.required ?? []).length
+    ? (current.value?.inputSchema?.required as string[]).join(', ')
+    : '无必填'
+)
+const schemaText = computed(() =>
+  current.value?.inputSchema ? JSON.stringify(current.value.inputSchema, null, 2) : '{}'
+)
+const schemaHtml = computed(() => highlightJson(schemaText.value))
+const schemaEmpty = computed(() => !Object.keys(properties.value).length)
 
-function chooseTool(t: DebugTool) {
-  current.value = t
+function typeOf(schema?: JsonSchema): string {
+  return String(schema?.type ?? 'object')
+}
+
+function resetArgs() {
+  const t = current.value
   scalarArgs.value = {}
   jsonArgs.value = {}
+  if (!t) return
   for (const [k, v] of Object.entries(properties.value)) {
-    if (v.type === 'object' || v.type === 'array') {
-      jsonArgs.value[k] = v.type === 'object' ? '{}' : '[]'
-    } else if (v.type === 'boolean') {
-      scalarArgs.value[k] = false
+    const type = typeOf(v)
+    if (type === 'object' || type === 'array') {
+      jsonArgs.value[k] = type === 'object' ? '{}' : '[]'
+    } else if (type === 'boolean') {
+      scalarArgs.value[k] = v.default !== undefined ? !!v.default : false
     } else {
       scalarArgs.value[k] = v.default !== undefined ? v.default : undefined
     }
   }
 }
 
+function chooseTool(t: DebugTool) {
+  current.value = t
+  result.value = null
+  tab.value = 'result'
+  resetArgs()
+}
+
+function setScalar(key: string, v: unknown) {
+  scalarArgs.value[key] = v
+}
+function onText(key: string, e: Event) {
+  setScalar(key, (e.target as HTMLInputElement | HTMLTextAreaElement).value)
+}
+function onNumber(key: string, e: Event) {
+  const raw = (e.target as HTMLInputElement).value
+  setScalar(key, raw === '' ? undefined : Number(raw))
+}
+function onJson(key: string, e: Event) {
+  jsonArgs.value[key] = (e.target as HTMLTextAreaElement).value
+}
+
 /* ---- 调用 ---- */
 const calling = ref(false)
 const result = ref<DebugCallResult | null>(null)
 const lastCallAt = ref('')
+const tab = ref<'result' | 'raw'>('result')
 
 function buildArguments(): Record<string, unknown> {
   const args: Record<string, unknown> = {}
@@ -76,13 +154,21 @@ function buildArguments(): Record<string, unknown> {
   }
   for (const [k, text] of Object.entries(jsonArgs.value)) {
     try {
-      args[k] = JSON.parse(text)
+      args[k] = JSON.parse(text || 'null')
     } catch {
       throw new Error(`参数 ${k} 的 JSON 不合法`)
     }
   }
   return args
 }
+
+const requestArguments = computed<Record<string, unknown>>(() => {
+  try {
+    return buildArguments()
+  } catch {
+    return {}
+  }
+})
 
 async function call() {
   if (!current.value || !instanceId.value || calling.value) return
@@ -99,22 +185,95 @@ async function call() {
     const r = await debugApi.call(instanceId.value, current.value.name, args)
     result.value = r
     lastCallAt.value = new Date().toISOString()
+    tab.value = 'result'
     pushHistory(current.value.name, args, r)
   } finally {
     calling.value = false
   }
 }
 
-/* ---- 快捷键 ⌘/Ctrl+Enter ---- */
-function onKeydown(e: KeyboardEvent) {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-    e.preventDefault()
-    call()
+/* ---- 响应渲染 ---- */
+const resultText = computed(() => {
+  const r = result.value
+  if (!r) return ''
+  if (r.structuredContent !== undefined && r.structuredContent !== null) {
+    return JSON.stringify(r.structuredContent, null, 2)
+  }
+  const contents = r.content ?? []
+  if (!contents.length) return '{}'
+  const texts = contents.map((c) => c.text ?? JSON.stringify(c, null, 2))
+  const joined = texts.join('\n')
+  try {
+    return JSON.stringify(JSON.parse(joined), null, 2)
+  } catch {
+    return joined
+  }
+})
+
+const rawText = computed(() =>
+  result.value
+    ? JSON.stringify(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: result.value.content ?? [],
+            structuredContent: result.value.structuredContent,
+            isError: result.value.isError
+          }
+        },
+        null,
+        2
+      )
+    : ''
+)
+
+const shownText = computed(() => (tab.value === 'result' ? resultText.value : rawText.value))
+const shownHtml = computed(() => highlightJson(shownText.value))
+
+const statusLine = computed(() => {
+  const r = result.value
+  if (!r) return ''
+  return `// ${r.isError ? 'isError true' : '200 OK'} · ${latencyText(r.latencyMs)} · ${(r.content ?? []).length} 块内容`
+})
+
+async function copyResult() {
+  if (!shownText.value) return
+  try {
+    await navigator.clipboard.writeText(shownText.value)
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.error('复制失败')
   }
 }
 
-/* ---- 历史（localStorage，最近 20 条） ---- */
-const historyVisible = ref(false)
+/** 生成等价 curl，便于贴进流水线/工单 */
+async function copyCurl() {
+  if (!current.value) {
+    ElMessage.warning('请先选择工具')
+    return
+  }
+  const base = currentInst.value?.baseUrl ?? 'http://<gateway>'
+  const body = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: current.value.name, arguments: requestArguments.value }
+  }
+  const curl = `curl -X POST '${base}/mcp' \\
+  -H 'Content-Type: application/json' \\
+  -H 'Accept: application/json, text/event-stream' \\
+  -H 'Authorization: Bearer <token>' \\
+  -d '${JSON.stringify(body)}'`
+  try {
+    await navigator.clipboard.writeText(curl)
+    ElMessage.success('curl 已复制到剪贴板')
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
+
+/* ---- 调试记录（localStorage，最近 20 条） ---- */
 const history = ref<DebugHistoryItem[]>([])
 
 function loadHistory() {
@@ -124,7 +283,6 @@ function loadHistory() {
     history.value = []
   }
 }
-
 function pushHistory(toolName: string, args: Record<string, unknown>, r: DebugCallResult) {
   const item: DebugHistoryItem = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -138,12 +296,14 @@ function pushHistory(toolName: string, args: Record<string, unknown>, r: DebugCa
   history.value = [item, ...history.value].slice(0, 20)
   localStorage.setItem(HISTORY_KEY, JSON.stringify(history.value))
 }
-
 function clearHistory() {
   history.value = []
   localStorage.removeItem(HISTORY_KEY)
+  ElMessage.success('已清空调试记录')
 }
-
+function instanceName(id: number): string {
+  return app.instances.find((i) => i.id === id)?.name ?? `#${id}`
+}
 function restore(item: DebugHistoryItem) {
   const t = tools.value.find((x) => x.name === item.toolName)
   if (!t) {
@@ -152,56 +312,53 @@ function restore(item: DebugHistoryItem) {
   }
   chooseTool(t)
   for (const [k, v] of Object.entries(item.arguments)) {
-    const type = properties.value[k]?.type
-    if (type === 'object' || type === 'array') {
-      jsonArgs.value[k] = JSON.stringify(v, null, 2)
-    } else {
-      scalarArgs.value[k] = v
-    }
+    const type = typeOf(properties.value[k] ?? {})
+    if (type === 'object' || type === 'array') jsonArgs.value[k] = JSON.stringify(v, null, 2)
+    else scalarArgs.value[k] = v
   }
-  historyVisible.value = false
   ElMessage.success('已回填历史参数')
 }
 
-/* ---- 结果展示 ---- */
-const resultText = computed(() => {
-  if (!result.value) return ''
-  // 优先展示结构化结果（MCP 2025-06-18+ outputSchema），无则回退 content 文本
-  if (result.value.structuredContent !== undefined && result.value.structuredContent !== null) {
-    return JSON.stringify(result.value.structuredContent, null, 2)
-  }
-  const contents = result.value.content ?? []
-  if (!contents.length) return '{}'
-  return contents.map((c) => c.text ?? JSON.stringify(c, null, 2)).join('\n')
-})
-const prettyResult = computed(() => {
-  const t = resultText.value
+/* ---- 初始化 ---- */
+async function loadTools() {
+  if (!instanceId.value) return
+  toolsLoading.value = true
   try {
-    return JSON.stringify(JSON.parse(t), null, 2)
-  } catch {
-    return t
+    const data = await debugApi.tools(instanceId.value)
+    tools.value = Array.isArray(data) ? data : (data as { tools?: DebugTool[] })?.tools ?? []
+    if (!current.value && tools.value.length) chooseTool(tools.value[0])
+  } catch (e) {
+    const detail = e instanceof Error && e.message ? `：${e.message}` : ''
+    ElMessage.error(`拉取运行时工具失败${detail}`)
+    tools.value = []
+  } finally {
+    toolsLoading.value = false
   }
-})
-const requestPreview = computed(() => {
-  try {
-    return JSON.stringify(current.value ? buildArguments() : {}, null, 2)
-  } catch {
-    return '(存在非法 JSON)'
-  }
-})
-
-async function copyResult() {
-  await navigator.clipboard.writeText(prettyResult.value)
-  ElMessage.success('已复制')
 }
 
-/* ---- 初始化 ---- */
+async function loadOverview() {
+  try {
+    overview.value = await monitorApi.overview()
+  } catch {
+    overview.value = null
+  }
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault()
+    call()
+  }
+}
+
 onMounted(async () => {
   await app.loadInstances(true)
   if (!instanceId.value && app.instances.length) {
     instanceId.value = app.instances.find((i) => i.status !== 'DISABLED')?.id ?? app.instances[0].id
   }
   loadHistory()
+  loadOverview()
+  loadTools()
   window.addEventListener('keydown', onKeydown)
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
@@ -212,344 +369,259 @@ watch(instanceId, () => {
   result.value = null
   loadTools()
 })
-
-/** 拉取运行时工具；可手动刷新（发布后无需重进页面） */
-async function loadTools() {
-  if (!instanceId.value) return
-  toolsLoading.value = true
-  try {
-    const data = await debugApi.tools(instanceId.value)
-    tools.value = Array.isArray(data) ? data : ((data as { tools?: DebugTool[] })?.tools ?? [])
-  } catch (e) {
-    const detail = e instanceof Error && e.message ? `：${e.message}` : ''
-    ElMessage.error(`拉取运行时工具失败${detail}`)
-  } finally {
-    toolsLoading.value = false
-  }
-}
 </script>
 
 <template>
-  <div class="debug-page">
-    <!-- 页头 -->
-    <div class="debug-top">
-      <h1 class="page-title">在线调试</h1>
-      <div class="top-right">
-        <span class="text-secondary" style="font-size: var(--text-sm)">实例:</span>
-        <el-select v-model="instanceId" placeholder="选择网关实例" style="width: 260px" fit-input-width>
-          <el-option
-            v-for="i in app.instances"
-            :key="i.id"
-            :label="`${i.name}（${i.baseUrl}）`"
-            :value="i.id"
-            :disabled="i.status === 'DISABLED'"
-            :title="`${i.name}（${i.baseUrl}）`"
-          />
-        </el-select>
-        <el-button @click="historyVisible = true">
-          <el-icon style="margin-right: 4px"><Clock /></el-icon>历史（{{ history.length }}）
-        </el-button>
+  <div class="console">
+    <div class="head">
+      <div>
+        <h1>在线调试</h1>
+        <div class="sub">
+          以已授权客户端身份调用 tools/call，走网关全链路（鉴权 → 分组 → 上游服务），结果自动入审计
+        </div>
+      </div>
+      <div class="acts">
+        <select v-model="instanceId" class="inp" style="width: 176px">
+          <option v-for="i in app.instances" :key="i.id" :value="i.id" :disabled="i.status === 'DISABLED'">
+            {{ i.name }}{{ i.status === 'DISABLED' ? '（停用）' : '' }}
+          </option>
+        </select>
+        <div class="seg">
+          <button type="button" class="on">tools/call</button>
+          <button type="button" disabled title="后端未暴露 tools/list 代理，工具清单由调试接口返回">tools/list</button>
+          <button type="button" disabled title="资源读取能力暂未开放">resources</button>
+        </div>
+        <button class="btn" type="button" @click="copyCurl">生成 curl</button>
+        <button class="btn pri" type="button" :disabled="!current || calling" @click="call">
+          {{ calling ? '运行中…' : '运行' }}
+        </button>
       </div>
     </div>
 
-    <div class="debug-body">
-      <!-- 左：工具树 -->
-      <aside class="col col-tools">
-        <div class="tools-head">
-          <el-input v-model="keyword" placeholder="过滤工具" clearable />
-          <el-button
-            circle
-            :loading="toolsLoading"
-            title="刷新工具列表"
-            @click="loadTools"
-          >
-            <el-icon v-if="!toolsLoading"><Refresh /></el-icon>
-          </el-button>
+    <div class="split">
+      <!-- 左：工具清单 -->
+      <div class="card">
+        <div class="ch">
+          <h2>工具</h2>
+          <span class="hint">{{ tools.length }}</span>
+          <div class="r">
+            <button class="btn sm" type="button" :disabled="toolsLoading" @click="loadTools">刷新</button>
+          </div>
         </div>
-        <el-skeleton v-if="toolsLoading" :rows="5" animated />
-        <template v-else>
-          <div v-for="g in groupedTools" :key="g.group" class="tool-group">
-            <div class="group-name">
-              <el-icon><Cpu /></el-icon> {{ g.group }}（{{ g.tools.length }}）
-            </div>
-            <div
+        <div style="padding: 0 14px 6px">
+          <input v-model="keyword" class="inp" placeholder="过滤工具名 / 描述" />
+        </div>
+        <div class="tlist">
+          <template v-for="g in groupedTools" :key="g.group">
+            <div class="grp-t">{{ g.group }} · {{ g.tools.length }}</div>
+            <button
               v-for="t in g.tools"
               :key="t.name"
-              class="tool-item mono"
-              :class="{ active: current?.name === t.name }"
+              class="titem"
+              type="button"
+              :class="{ on: current?.name === t.name }"
+              :title="t.name"
               @click="chooseTool(t)"
-              :title="t.description || t.name"
             >
-              {{ t.name.includes('_tools_') ? t.name.split('_tools_')[1] : t.name }}
-            </div>
-          </div>
-          <EmptyState
-            v-if="!groupedTools.length"
-            title="运行时无工具"
-            desc="请确认服务已上线并发布到网关分组（default → /mcp，其余 → /mcp/{分组}）。"
-          />
-        </template>
-      </aside>
+              <span class="n">{{ shortName(t.name) }}</span>
+              <span class="d">
+                <span class="chip" :class="chipClass(t.name)">{{ chipOf(t.name) }}</span>
+                {{ listMeta(t.name) }}
+              </span>
+            </button>
+          </template>
+          <div v-if="toolsLoading" class="empty">正在拉取运行时工具…</div>
+          <div v-else-if="!groupedTools.length" class="empty">运行时无工具</div>
+        </div>
+      </div>
 
-      <!-- 中：参数表单 -->
-      <main class="col col-form">
-        <template v-if="current">
-          <div class="tool-head">
-            <div class="tool-title-row">
-              <h3>{{ current.title || (current.name.includes('_tools_') ? current.name.split('_tools_')[1] : current.name) }}</h3>
-              <el-tag v-if="!!current.annotations?.readOnlyHint" size="small" type="info">只读</el-tag>
-              <el-tag v-if="!!current.annotations?.destructiveHint" size="small" type="danger">破坏性</el-tag>
-              <el-tag v-if="current.outputSchema" size="small" type="success">结构化输出</el-tag>
+      <!-- 右：详情 / 参数 / 响应 -->
+      <div class="stack">
+        <div class="card" v-if="current">
+          <div class="ch pad">
+            <h2 class="mono" style="font-size: 12.5px">{{ current.name }}</h2>
+            <span class="chip">{{ groupOf(current.name) }}</span>
+            <span v-if="current.annotations?.readOnlyHint" class="chip">readOnly</span>
+            <span v-if="current.annotations?.destructiveHint" class="chip">destructive</span>
+            <span v-if="current.outputSchema" class="chip">structured output</span>
+            <div class="r">
+              <span class="mono" :style="{ color: chipClass(current.name) ? 'var(--c-text)' : 'var(--c-dim)' }">
+                {{ detailMeta(current.name) }}
+              </span>
             </div>
-            <p class="text-secondary" style="margin: 0; font-size: var(--text-sm)">{{ current.description || '--' }}</p>
           </div>
-          <el-form label-position="top">
-            <el-form-item v-for="(schema, key) in properties" :key="key">
-              <template #label>
-                <span>
-                  {{ key }}
-                  <span v-if="requiredSet.has(key)" class="required-mark">*</span>
-                  <span class="type-tag mono">{{ schema.type }}</span>
-                </span>
-              </template>
-              <!-- string → input -->
-              <el-input
-                v-if="schema.type === 'string'"
-                :model-value="String(scalarArgs[key] ?? '')"
+          <div class="pad" style="padding-top: 0">
+            <div style="font-size: 11.5px; color: var(--c-muted); line-height: 1.7">
+              {{ current.description || '该工具未提供描述' }}
+            </div>
+          </div>
+          <div class="ch">
+            <h2>输入 Schema</h2>
+            <span class="hint">tools/list → inputSchema</span>
+            <div class="r"><span class="mono">required: {{ requiredText }}</span></div>
+          </div>
+          <div class="pad" style="padding-top: 0">
+            <div class="code wrap" style="max-height: 220px"><pre v-html="schemaHtml"></pre></div>
+          </div>
+        </div>
+        <div class="card" v-else>
+          <div class="pad"><div class="empty">从左侧选择工具</div></div>
+        </div>
+
+        <div class="card" v-if="current">
+          <div class="ch pad">
+            <h2>试调参数</h2>
+            <span class="hint">调用将写入审计日志</span>
+            <div class="r"><span class="mono">⌘ / Ctrl + Enter 运行</span></div>
+          </div>
+          <div class="fields" v-if="!schemaEmpty">
+            <div v-for="(schema, key) in properties" :key="key" class="field">
+              <label>
+                {{ key }}
+                <em v-if="requiredSet.has(key)">*</em>
+                <span class="chip">{{ typeOf(schema) }}</span>
+              </label>
+              <input
+                v-if="typeOf(schema) === 'string'"
+                class="inp"
+                :value="String(scalarArgs[key] ?? '')"
                 :placeholder="schema.description || key"
-                @update:model-value="(v: string) => (scalarArgs[key] = v)"
+                @input="onText(String(key), $event)"
               />
-              <!-- number/integer → input-number -->
-              <el-input-number
-                v-else-if="schema.type === 'number' || schema.type === 'integer'"
-                :model-value="scalarArgs[key] as number"
-                controls-position="right"
-                @update:model-value="(v: number | undefined) => (scalarArgs[key] = v)"
+              <input
+                v-else-if="typeOf(schema) === 'number' || typeOf(schema) === 'integer'"
+                class="inp"
+                type="number"
+                :value="scalarArgs[key] as number"
+                @input="onNumber(String(key), $event)"
               />
-              <!-- boolean → switch -->
-              <el-switch v-else-if="schema.type === 'boolean'" :model-value="Boolean(scalarArgs[key])" @update:model-value="(v: boolean | string | number) => (scalarArgs[key] = !!v)" />
-              <!-- object/array → Monaco JSON -->
-              <MonacoEditor
+              <div v-else-if="typeOf(schema) === 'boolean'" class="inline-ctl">
+                <button
+                  class="sw"
+                  type="button"
+                  :class="{ on: !!scalarArgs[key] }"
+                  :aria-label="`${key} 开关`"
+                  @click="setScalar(String(key), !scalarArgs[key])"
+                ></button>
+                <span class="mono">{{ scalarArgs[key] ? 'true' : 'false' }}</span>
+              </div>
+              <textarea
                 v-else
-                :model-value="jsonArgs[key] ?? ''"
-                language="json"
-                height="140px"
-                @update:model-value="(v: string) => (jsonArgs[key] = v)"
-              />
-              <p v-if="schema.description" class="form-tip">{{ schema.description }}</p>
-            </el-form-item>
-            <el-form-item v-if="!Object.keys(properties).length">
-              <p class="text-secondary" style="font-size: var(--text-sm)">该工具无入参，可直接调用。</p>
-            </el-form-item>
-          </el-form>
-          <el-button type="primary" size="large" :loading="calling" :disabled="!instanceId" style="width: 100%" @click="call">
-            ⌘ / Ctrl+Enter 调用
-          </el-button>
-        </template>
-        <EmptyState v-else title="从左侧选择工具" desc="工具树来自网关运行时 tools/list（与 Nacos 配置可对账）。" />
-      </main>
-
-      <!-- 右：结果面板 -->
-      <aside class="col col-result">
-        <template v-if="result">
-          <div class="result-head">
-            <span :class="result.isError ? 'text-danger' : 'text-success'" class="result-status">
-              <el-icon class="result-status-icon">
-                <CircleCloseFilled v-if="result.isError" /><CircleCheckFilled v-else />
-              </el-icon>
-              {{ result.isError ? '失败' : '成功' }}
-            </span>
-            <span class="mono text-tertiary">{{ latencyText(result.latencyMs) }}</span>
-            <span class="mono text-tertiary" style="font-size: var(--text-xs)">{{ timeText(lastCallAt) }}</span>
-            <el-button text size="small" @click="copyResult">
-              <el-icon><CopyDocument /></el-icon>
-            </el-button>
+                class="inp mono"
+                rows="4"
+                :value="jsonArgs[key] ?? ''"
+                @input="onJson(String(key), $event)"
+              ></textarea>
+            </div>
           </div>
-          <MonacoEditor :model-value="prettyResult" language="json" readonly height="100%" />
+          <div v-else class="pad" style="padding-top: 0">
+            <div class="empty">该工具无入参，可直接运行</div>
+          </div>
+          <div class="ok-line">
+            <button class="btn" type="button" @click="resetArgs">重置</button>
+            <button class="btn pri" type="button" :disabled="calling" @click="call">
+              {{ calling ? '运行中…' : '运行 tools/call' }}
+            </button>
+          </div>
+        </div>
 
-          <el-collapse class="result-collapse">
-            <el-collapse-item title="请求 / 原始响应" name="raw">
-              <p class="raw-label">请求 arguments</p>
-              <pre class="raw-block mono">{{ requestPreview }}</pre>
-              <p class="raw-label">原始响应</p>
-              <pre class="raw-block mono">{{ JSON.stringify(result, null, 2) }}</pre>
-            </el-collapse-item>
-          </el-collapse>
-        </template>
-        <template v-else-if="calling">
-          <el-skeleton :rows="6" animated />
-        </template>
-        <EmptyState v-else title="无调用结果" desc="填写参数后按 ⌘/Ctrl+Enter 发起调用。" />
-      </aside>
+        <div class="card">
+          <div class="ch pad">
+            <h2>响应</h2>
+            <span class="hint">JSON-RPC 2.0</span>
+            <div class="r">
+              <span class="tab" :class="{ on: tab === 'result' }" @click="tab = 'result'">结果</span>
+              <span class="tab" :class="{ on: tab === 'raw' }" @click="tab = 'raw'">原始报文</span>
+              <button class="btn sm" type="button" :disabled="!result" @click="copyResult">复制</button>
+            </div>
+          </div>
+          <div class="pad" style="padding-top: 0">
+            <div v-if="calling" class="empty">正在调用 {{ current?.name }}…</div>
+            <div v-else-if="result" class="code wrap" style="max-height: 320px">
+              <span class="c">{{ statusLine }}</span>
+              <pre v-html="shownHtml"></pre>
+            </div>
+            <div v-else class="empty">运行后在此查看响应</div>
+          </div>
+          <div class="ok-line" v-if="result && !calling">
+            <span class="st" :class="result.isError ? 'bad' : 'ok'">
+              <i></i>isError {{ result.isError }}
+            </span>
+            <span>{{ latencyText(result.latencyMs) }}</span>
+            <span>{{ (result.content ?? []).length }} 块内容</span>
+            <span style="margin-left: auto" class="mono">{{ timeText(lastCallAt) }}</span>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <!-- 历史抽屉 -->
-    <el-drawer v-model="historyVisible" title="调用历史（最近 20 条）" size="480px">
-      <el-table :data="history" size="small">
-        <el-table-column label="工具" min-width="160">
-          <template #default="{ row }"><span class="mono">{{ row.toolName }}</span></template>
-        </el-table-column>
-        <el-table-column label="耗时" width="90" align="right">
-          <template #default="{ row }">
-            <span class="mono">{{ latencyText(row.latencyMs) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="结果" width="80">
-          <template #default="{ row }">
-            <span :class="row.isError ? 'text-danger' : 'text-success'">{{ row.isError ? '失败' : '成功' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="时间" width="140">
-          <template #default="{ row }">
-            <span style="font-size: var(--text-xs)" class="text-tertiary">{{ timeText(row.calledAt) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="" width="90">
-          <template #default="{ row }">
-            <el-button text size="small" @click="restore(row)">回填</el-button>
-          </template>
-        </el-table-column>
-        <template #empty>
-          <EmptyState title="暂无历史" />
-        </template>
-      </el-table>
-      <template #footer>
-        <el-button class="btn-danger-calm" @click="clearHistory">清空历史</el-button>
-      </template>
-    </el-drawer>
+    <!-- 调试记录 -->
+    <div class="card">
+      <div class="ch pad">
+        <h2>调试记录</h2>
+        <span class="hint">仅本机保留最近 20 条 · 全量落审计</span>
+        <div class="r">
+          <span>{{ history.length }} 条</span>
+          <button class="btn sm" type="button" :disabled="!history.length" @click="clearHistory">清空</button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>工具</th>
+            <th>实例</th>
+            <th>参数</th>
+            <th>结果</th>
+            <th style="text-align: right">耗时</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="h in history" :key="h.id">
+            <td class="num">{{ new Date(h.calledAt).toLocaleTimeString('zh-CN', { hour12: false }) }}</td>
+            <td class="sname">{{ h.toolName }}</td>
+            <td class="dim">{{ instanceName(h.instanceId) }}</td>
+            <td class="mono dim" style="max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+              {{ Object.keys(h.arguments).length ? JSON.stringify(h.arguments) : '{}' }}
+            </td>
+            <td>
+              <span class="st" :class="h.isError ? 'bad' : 'ok'">
+                <i></i>{{ h.isError ? 'isError true' : '200 OK' }}
+              </span>
+            </td>
+            <td class="num">{{ latencyText(h.latencyMs) }}</td>
+            <td><button class="btn sm" type="button" @click="restore(h)">回填</button></td>
+          </tr>
+          <tr v-if="!history.length">
+            <td colspan="7"><div class="empty">尚无调试记录</div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.debug-page {
-  height: 100%;
+/* 工具栏与右侧「详情 / 参数 / 响应」同排等高：底边对齐，工具清单在卡内滚动而不是露出空白 */
+.split {
+  align-items: stretch;
+}
+.split > .card {
   display: flex;
   flex-direction: column;
-  padding: 0;
+  min-height: 0;
 }
-.debug-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-4) var(--space-8);
+.split > .card > .tlist {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(100vh - 300px);
 }
-.top-right {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
+/* 工具栏内容过多时右列整体被拉高：末卡（响应）吃掉余量，底边仍与左卡齐平 */
+.split > .stack {
+  min-height: 0;
 }
-.debug-body {
+.split > .stack > .card:last-child {
   flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 260px minmax(0, 1fr) minmax(360px, 40%);
-  border-top: 1px solid var(--border-default);
-}
-.col {
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-4);
-}
-.col-tools {
-  border-right: 1px solid var(--border-default);
-  background: var(--bg-elevated);
-}
-.tools-head {
-  display: flex;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-}
-.col-form {
-  background: var(--bg-canvas);
-}
-.col-result {
-  border-left: 1px solid var(--border-default);
-  background: var(--bg-elevated);
-  display: flex;
-  flex-direction: column;
-}
-.tool-group {
-  margin-bottom: var(--space-3);
-}
-.group-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  padding: var(--space-1) var(--space-2);
-}
-.tool-item {
-  padding: 6px var(--space-3) 6px var(--space-6);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  border-radius: var(--radius-control);
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.tool-item:hover {
-  background: var(--bg-subtle);
-}
-.tool-item.active {
-  background: var(--accent-subtle);
-  color: var(--accent-text);
-  font-weight: 500;
-}
-.tool-head {
-  margin-bottom: var(--space-4);
-}
-.tool-title-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.tool-head h3 {
-  margin: 0 0 var(--space-1);
-}
-.required-mark {
-  color: var(--danger-text);
-  margin-left: 2px;
-}
-.type-tag {
-  margin-left: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-.result-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
-  flex-shrink: 0;
-}
-.result-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-weight: 600;
-  font-size: var(--text-base);
-}
-.result-status-icon {
-  font-size: 15px;
-}
-.result-collapse {
-  margin-top: var(--space-3);
-  flex-shrink: 0;
-}
-.raw-label {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  margin: var(--space-2) 0;
-}
-.raw-block {
-  background: var(--bg-subtle);
-  padding: var(--space-3);
-  border-radius: var(--radius-control);
-  overflow: auto;
-  max-height: 200px;
-  font-size: var(--text-xs);
-  margin: 0;
 }
 </style>

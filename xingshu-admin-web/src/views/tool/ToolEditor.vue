@@ -7,10 +7,9 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Delete, Warning } from '@/components/icons'
+import { Warning } from '@/components/icons'
 import { toolApi, fromFlatModel } from '@/api/tool'
 import { lintTool } from '@/utils/template-lint'
-import PageHeader from '@/components/PageHeader.vue'
 import SchemaTableEditor from '@/components/SchemaTableEditor.vue'
 import TemplateEditor from '@/components/TemplateEditor.vue'
 import JsonPreview from '@/components/JsonPreview.vue'
@@ -301,17 +300,28 @@ function removeHeader(idx: number) {
 </script>
 
 <template>
-  <div class="tool-editor" v-loading="loading">
+  <div class="tool-editor console" v-loading="loading">
     <div class="editor-top">
       <div class="breadcrumb">
-        <router-link :to="`/service/${encodeURIComponent(serviceName)}`" class="text-secondary">{{ serviceName }}</router-link>
-        <span class="text-tertiary"> / 工具 / </span>
-        <span class="mono">{{ name || '未命名' }}</span>
+        <a @click="router.push('/service')">服务管理</a>
+        <span class="sep">/</span>
+        <a @click="router.push(`/service/${encodeURIComponent(serviceName)}`)">{{ serviceName }}</a>
+        <span class="sep">/</span>
+        <span>工具</span>
+        <span class="sep">/</span>
+        <b>{{ name || '未命名' }}</b>
       </div>
       <div class="top-actions">
-        <el-button @click="router.back()">返回</el-button>
-        <el-button v-perm="'developer'" :loading="saving" @click="save(false)">保存草稿</el-button>
-        <el-button v-perm="'developer'" type="primary" :loading="saving" @click="save(true)">发布</el-button>
+        <span class="st" :class="dirty ? 'dim' : 'ok'">
+          <i></i>{{ dirty ? '有未保存修改' : '已同步' }}
+        </span>
+        <button class="btn" type="button" @click="router.back()">返回</button>
+        <button v-perm="'developer'" class="btn" type="button" :disabled="saving" @click="save(false)">
+          {{ saving ? '提交中…' : '保存草稿' }}
+        </button>
+        <button v-perm="'developer'" class="btn pri" type="button" :disabled="saving" @click="save(true)">
+          {{ saving ? '提交中…' : '发布' }}
+        </button>
       </div>
     </div>
 
@@ -378,9 +388,9 @@ function removeHeader(idx: number) {
                 <div v-for="(h, i) in headers" :key="i" class="header-row">
                   <el-input v-model="h.key" placeholder="Content-Type" size="small" />
                   <el-input v-model="h.value" placeholder="application/json" size="small" />
-                  <el-button text size="small" class="btn-danger-calm" :icon="Delete" @click="removeHeader(i)" />
+                  <button class="btn sm" type="button" @click="removeHeader(i)">删除</button>
                 </div>
-                <el-button text size="small" :icon="Plus" @click="addHeader">添加 Header</el-button>
+                <button class="btn sm" type="button" @click="addHeader">添加 Header</button>
               </div>
             </el-form-item>
             <el-form-item label="Body 模式">
@@ -402,33 +412,40 @@ function removeHeader(idx: number) {
         <!-- 参数位置 -->
         <section id="section-position" class="form-section">
           <h3 class="section-title">参数位置</h3>
-          <el-table :data="schemaParams.map((p) => ({ name: p }))" size="default">
-            <el-table-column label="参数" min-width="180">
-              <template #default="{ row }">
-                <span class="mono">{{ row.name }}</span>
-                <span v-if="requiredParams.has(row.name)" class="required-mark">*</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="位置" width="200">
-              <template #default="{ row }">
-                <el-select
-                  :model-value="argsPosition[row.name]"
-                  size="small"
-                  @update:model-value="(v: ArgPosition) => (argsPosition[row.name] = v)"
-                >
-                  <el-option v-for="p in POSITION_OPTIONS" :key="p" :label="p" :value="p" />
-                </el-select>
-              </template>
-            </el-table-column>
-            <el-table-column label="说明" min-width="200">
-              <template #default="{ row }">
-                <span class="text-tertiary" style="font-size: var(--text-sm)">{{ positionHint(row.name) }}</span>
-              </template>
-            </el-table-column>
-            <template #empty>
-              <span class="text-tertiary" style="font-size: var(--text-sm)">先在上方「入参 Schema」中添加参数</span>
-            </template>
-          </el-table>
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 200px">参数</th>
+                <th style="width: 150px">位置</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in schemaParams" :key="p">
+                <td>
+                  <span class="mono">{{ p }}</span>
+                  <span v-if="requiredParams.has(p)" class="required-mark">*</span>
+                </td>
+                <td>
+                  <select
+                    class="inp"
+                    style="width: 120px; height: 26px; font-size: 11px"
+                    :value="argsPosition[p] ?? ''"
+                    @change="argsPosition[p] = ($event.target as HTMLSelectElement).value as ArgPosition"
+                  >
+                    <option value="" disabled>选择位置</option>
+                    <option v-for="opt in POSITION_OPTIONS" :key="opt" :value="opt">{{ opt }}</option>
+                  </select>
+                </td>
+                <td class="dim">{{ positionHint(p) }}</td>
+              </tr>
+              <tr v-if="!schemaParams.length">
+                <td colspan="3">
+                  <div class="empty">先在上方「入参 Schema」中添加参数</div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </section>
 
         <!-- 响应改写 -->
@@ -470,23 +487,49 @@ function removeHeader(idx: number) {
   height: 100%;
   display: flex;
   flex-direction: column;
+  gap: 0;
 }
 .editor-top {
-  height: 56px;
+  height: 52px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 var(--space-8);
-  border-bottom: 1px solid var(--border-default);
-  background: var(--bg-elevated);
+  gap: 16px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--c-line);
+  background: var(--c-panel);
 }
 .breadcrumb {
-  font-size: var(--text-sm);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--c-dim);
+  min-width: 0;
+}
+.breadcrumb a {
+  cursor: pointer;
+}
+.breadcrumb a:hover {
+  color: var(--c-text);
+}
+.breadcrumb b {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  color: var(--c-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.breadcrumb .sep {
+  color: var(--c-line);
 }
 .top-actions {
   display: flex;
-  gap: var(--space-2);
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .editor-body {
   flex: 1;
@@ -565,18 +608,20 @@ function removeHeader(idx: number) {
   scroll-behavior: smooth;
 }
 .form-section {
-  padding: var(--space-6);
-  margin-bottom: var(--space-6);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-card);
+  padding: 14px 16px 6px;
+  margin-bottom: 12px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: 7px;
 }
 .section-title {
-  margin: 0 0 var(--space-4);
-  font-size: var(--text-md);
+  margin: 0 0 10px;
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.02em;
   display: flex;
   align-items: center;
+  color: var(--c-text);
 }
 .form-tip.inline {
   margin: 0 0 0 var(--space-3);
@@ -607,10 +652,10 @@ function removeHeader(idx: number) {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-card);
-  padding: var(--space-4);
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: 7px;
+  padding: 12px 13px;
   position: sticky;
   top: 0;
   height: calc(100vh - var(--topbar-height) - 56px - var(--space-12));

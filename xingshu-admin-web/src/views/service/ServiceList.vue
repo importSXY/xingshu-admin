@@ -1,61 +1,115 @@
 <script setup lang="ts">
 /**
- * 服务管理列表（§3.1 / §4.6 线框）
- * 数据源 = 后端聚合（Nacos 读穿 + binding 元数据）
- * 列表响应固定 PageResult；keyword/owner/status 改为前端本地过滤
+ * 服务与工具（原型 03）：按生命周期分栏的看板 + 分组概览 + 客户端接入 + 服务目录
+ *  - 看板三栏：已上线 / 已注册未上线 / 需处理（在线且成功率 < 99% 的告警投影，不改变上线归属）
+ *  - 成功率与调用量来自 /monitor/overview；接入配置来自 /mcp-services/{name}/connection
+ *  - 草稿只存在于导入向导的本地流程，后端无草稿态，因此不虚构「草稿」栏
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Edit, MoreFilled, Plus, Refresh, Search } from '@/components/icons'
 import { serviceApi } from '@/api/service'
-import { useAppStore } from '@/stores/app'
-import PageHeader from '@/components/PageHeader.vue'
-import StatusBadge from '@/components/StatusBadge.vue'
-import EmptyState from '@/components/EmptyState.vue'
-import TableSkeleton from '@/components/TableSkeleton.vue'
-import { display, nextVersion } from '@/utils/format'
+import { monitorApi } from '@/api/monitor'
+import { display, formatNumber, nextVersion } from '@/utils/format'
 import { confirmByName, showOpResult } from '@/composables/operation'
-import { useTableHeight } from '@/composables/tableHeight'
-import type { ServiceListItem } from '@/types'
+import type { MonitorOverview, ServiceConnection, ServiceListItem } from '@/types'
 
 const router = useRouter()
-const app = useAppStore()
 
 const loading = ref(true)
 const rows = ref<ServiceListItem[]>([])
+const overview = ref<MonitorOverview | null>(null)
 const keyword = ref('')
-const status = ref<'all' | 'online' | 'offline'>('all')
-const owner = ref<string>('')
+const status = ref<'all' | 'online' | 'offline' | 'issue'>('all')
 const loadError = ref('')
-const { headRef, tableHeight } = useTableHeight()
 
-const owners = computed(() => [...new Set(rows.value.map((r) => r.owner).filter(Boolean))] as string[])
+/* ---- 指标合并 ---- */
+const metricsMap = computed(() => new Map((overview.value?.services ?? []).map((s) => [s.service, s])))
+function rateOf(name: string): number | null {
+  const m = metricsMap.value.get(name)
+  return m ? m.successRate : null
+}
+function callsOf(name: string): number | null {
+  const m = metricsMap.value.get(name)
+  return m ? m.calls : null
+}
+function rateText(name: string): string {
+  const r = rateOf(name)
+  if (r == null) return '成功率 --'
+  return `成功率 ${r >= 100 ? '100' : r.toFixed(1)}%`
+}
+function rateTone(name: string): string {
+  const r = rateOf(name)
+  if (r == null) return 'var(--c-dim)'
+  return r >= 99 ? 'var(--success)' : r >= 95 ? 'var(--warning)' : 'var(--danger)'
+}
+
+/* ---- 分类 ---- */
+const onlineRows = computed(() => rows.value.filter((r) => r.status === 'online'))
+const registeredRows = computed(() => rows.value.filter((r) => r.status !== 'online'))
+const issueRows = computed(() =>
+  rows.value.filter((r) => r.status === 'online' && rateOf(r.name) != null && (rateOf(r.name) as number) < 99)
+)
+const issueNames = computed(() => new Set(issueRows.value.map((r) => r.name)))
 
 const filtered = computed(() =>
   rows.value.filter((r) => {
     const kw = keyword.value.trim().toLowerCase()
-    if (kw && !`${r.name} ${r.description ?? ''}`.toLowerCase().includes(kw)) return false
+    if (kw && !`${r.name} ${r.description ?? ''} ${r.owner ?? ''}`.toLowerCase().includes(kw)) return false
     if (status.value === 'online' && r.status !== 'online') return false
     if (status.value === 'offline' && r.status === 'online') return false
-    if (owner.value && r.owner !== owner.value) return false
+    if (status.value === 'issue' && !issueRows.value.some((i) => i.name === r.name)) return false
     return true
   })
 )
 
-/* ---- 前端分页（全量拉取 + 本地过滤，分页在过滤结果上切片） ---- */
+/**
+ * 看板按同一筛选结果分栏，保持空栏以维持结构。
+ * 生命周期（上线/未上线）与健康度（需处理）是两个维度：「需处理」栏是在线服务的告警投影，
+ * 不再把服务从「已上线」里摘走，否则服务明明在线却显示「已上线 0」，容易误判。
+ */
+const lanes = computed(() => {
+  const pick = (pred: (r: ServiceListItem) => boolean) => filtered.value.filter(pred)
+  return [
+    {
+      key: 'online',
+      title: '已上线',
+      color: 'var(--success)',
+      hint: '',
+      rows: pick((r) => r.status === 'online'),
+      tools: 0
+    },
+    {
+      key: 'registered',
+      title: '已注册未上线',
+      color: 'var(--c-dim)',
+      hint: '',
+      rows: pick((r) => r.status !== 'online'),
+      tools: 0
+    },
+    {
+      key: 'issue',
+      title: '需处理',
+      color: 'var(--warning)',
+      hint: '在线告警视图',
+      rows: pick((r) => r.status === 'online' && issueNames.value.has(r.name)),
+      tools: 0
+    }
+  ].map((l) => ({ ...l, tools: l.rows.reduce((n, r) => n + (r.toolCount || 0), 0) }))
+})
+
+/* ---- 分页 ---- */
 const pageNo = ref(1)
 const pageSize = ref(20)
-const paged = computed(() =>
-  filtered.value.slice((pageNo.value - 1) * pageSize.value, pageNo.value * pageSize.value)
-)
-/* 过滤条件变化回到第 1 页；数据减少（删除/刷新）时收拢到合法页码 */
-watch([keyword, status, owner], () => (pageNo.value = 1))
+const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
+const paged = computed(() => filtered.value.slice((pageNo.value - 1) * pageSize.value, pageNo.value * pageSize.value))
+watch([keyword, status], () => (pageNo.value = 1))
 watch(filtered, (list) => {
   const max = Math.max(1, Math.ceil(list.length / pageSize.value))
   if (pageNo.value > max) pageNo.value = max
 })
 
+/* ---- 加载 ---- */
 async function load() {
   loading.value = true
   loadError.value = ''
@@ -68,6 +122,12 @@ async function load() {
   } finally {
     loading.value = false
   }
+  try {
+    overview.value = await monitorApi.overview()
+  } catch {
+    overview.value = null
+  }
+  if (!selected.value && onlineRows.value.length) selectSvc(onlineRows.value[0])
 }
 
 onMounted(load)
@@ -79,6 +139,71 @@ function goEdit(row: ServiceListItem) {
   router.push(`/service/${encodeURIComponent(row.name)}/edit`)
 }
 
+/* ---- 客户端接入 ---- */
+const selected = ref<ServiceListItem | null>(null)
+const conn = ref<ServiceConnection | null>(null)
+const connError = ref('')
+const connLoading = ref(false)
+
+async function selectSvc(row: ServiceListItem) {
+  selected.value = row
+  conn.value = null
+  connError.value = ''
+  if (row.status !== 'online') {
+    connError.value = '服务尚未上线，网关暂无接入端点'
+    return
+  }
+  connLoading.value = true
+  try {
+    conn.value = await serviceApi.connection(row.name, { silent: true })
+  } catch {
+    connError.value = '读取接入信息失败（网关实例可能离线）'
+  } finally {
+    connLoading.value = false
+  }
+}
+
+const configText = computed(() => {
+  if (!conn.value) return ''
+  return JSON.stringify(
+    {
+      mcpServers: {
+        [`xingshu-${conn.value.group || 'default'}`]: {
+          url: conn.value.endpoint,
+          headers: { Authorization: 'Bearer <your-token>' }
+        }
+      }
+    },
+    null,
+    2
+  )
+})
+
+async function copyConfig() {
+  if (!configText.value) return
+  try {
+    await navigator.clipboard.writeText(configText.value)
+    ElMessage.success('已复制接入配置')
+  } catch {
+    ElMessage.error('复制失败，请手动选中代码块')
+  }
+}
+
+/* ---- 分组概览 ---- */
+const groupStats = computed(() => {
+  const map = new Map<string, { group: string; services: number; tools: number; online: number }>()
+  rows.value.forEach((r) => {
+    const g = r.serverGroup || 'default'
+    const cur = map.get(g) ?? { group: g, services: 0, tools: 0, online: 0 }
+    cur.services += 1
+    cur.tools += r.toolCount || 0
+    if (r.status === 'online') cur.online += 1
+    map.set(g, cur)
+  })
+  return [...map.values()].sort((a, b) => b.services - a.services)
+})
+
+/* ---- 生命周期操作（沿用原有确认流） ---- */
 async function onOffline(row: ServiceListItem) {
   try {
     await confirmByName({
@@ -107,16 +232,9 @@ async function onOnline(row: ServiceListItem) {
   }
 }
 
-/** 行尾 ⋮ 菜单分发：toggle 按当前状态走上线/下线（含原有确认流） */
-function onMenuCommand(row: ServiceListItem, command: 'toggle' | 'publish' | 'delete') {
-  if (command === 'toggle') {
-    if (row.status === 'online') onOffline(row)
-    else onOnline(row)
-  } else if (command === 'publish') {
-    onPublish(row)
-  } else {
-    onDelete(row)
-  }
+function toggleStatus(row: ServiceListItem) {
+  if (row.status === 'online') onOffline(row)
+  else onOnline(row)
 }
 
 async function onPublish(row: ServiceListItem) {
@@ -154,8 +272,7 @@ async function onDelete(row: ServiceListItem) {
   }
 }
 
-/** 生效反馈：轮询后端生效状态（§5）。目标服务到达期望状态提前停止，否则 ≤30s 收尾
- *  30s 与徽章文案「生效中（≤30s）」对齐（原先 4×5s=20s，和文案不一致） */
+/** 生效反馈：轮询后端生效状态，≤30s 收尾 */
 let pollTimer: ReturnType<typeof setInterval> | undefined
 function pollEffective(expectName?: string, expectStatus?: ServiceListItem['status']) {
   if (pollTimer) clearInterval(pollTimer)
@@ -177,140 +294,210 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page">
-    <div ref="headRef" class="sticky-head">
-      <PageHeader title="服务管理" desc="维护注册在 Nacos 的 MCP 服务">
-        <template #actions>
-          <el-button :icon="Refresh" @click="load">刷新</el-button>
-          <el-button v-perm="'developer'" type="primary" :icon="Plus" @click="router.push('/service/create')">
-            创建 MCP 服务
-          </el-button>
-        </template>
-      </PageHeader>
+  <div class="console">
+    <div v-if="loadError" class="alert">
+      <span class="d"></span>
+      <b>{{ loadError }}</b>
+      <em>确认 Nacos 注册中心可访问后重试</em>
+      <button class="btn ghost" type="button" @click="load">重试</button>
+    </div>
 
-      <!-- 筛选区（inline 平铺，不折叠） -->
-      <div class="page-filter">
-        <el-input v-model="keyword" placeholder="名称/描述" :prefix-icon="Search" clearable style="width: 220px" @keyup.enter="load" />
-        <el-select v-model="status" style="width: 140px">
-          <el-option label="状态: 全部" value="all" />
-          <el-option label="已上线" value="online" />
-          <el-option label="已下线" value="offline" />
-        </el-select>
-        <el-select v-model="owner" clearable placeholder="负责人: 全部" style="width: 160px">
-          <el-option v-for="o in owners" :key="o" :label="o" :value="o" />
-        </el-select>
-        <span class="text-tertiary" style="font-size: var(--text-sm)">共 {{ filtered.length }} 个服务</span>
+    <div class="head">
+      <div>
+        <h1>服务与工具</h1>
+        <div class="sub">Nacos 注册 → 工具配置 → 上线发布；按生命周期分栏归集，点击卡片查看客户端接入</div>
+      </div>
+      <div class="acts">
+        <input v-model="keyword" class="inp" placeholder="搜索服务 / 描述 / 负责人" style="width: 190px" />
+        <div class="seg">
+          <button type="button" :class="{ on: status === 'all' }" @click="status = 'all'">全部 {{ rows.length }}</button>
+          <button type="button" :class="{ on: status === 'online' }" @click="status = 'online'">
+            已上线 {{ onlineRows.length }}
+          </button>
+          <button type="button" :class="{ on: status === 'offline' }" @click="status = 'offline'">
+            未上线 {{ registeredRows.length }}
+          </button>
+          <button type="button" :class="{ on: status === 'issue' }" @click="status = 'issue'">
+            需处理 {{ issueRows.length }}
+          </button>
+        </div>
+        <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '刷新' }}</button>
+        <button v-perm="'developer'" class="btn" type="button" @click="router.push('/yapi')">导入 OpenAPI</button>
+        <button v-perm="'developer'" class="btn pri" type="button" @click="router.push('/service/create')">
+          新建服务
+        </button>
       </div>
     </div>
 
-    <!-- 错误页：标注来源（§4.8） -->
-    <el-alert
-      v-if="loadError"
-      type="error"
-      :closable="false"
-      show-icon
-      :title="`${loadError}（来源：Nacos）`"
-      style="margin-bottom: var(--space-4)"
-    >
-      <template #default>
-        <el-button size="small" @click="load">重试</el-button>
-      </template>
-    </el-alert>
+    <!-- 生命周期看板 -->
+    <div class="board">
+      <div v-for="lane in lanes" :key="lane.key" class="klane">
+        <div class="klane-h">
+          <i :style="{ background: lane.color }"></i>
+          {{ lane.title }}
+          <span class="n">{{ lane.rows.length }}</span>
+          <span v-if="lane.hint" class="n">{{ lane.hint }}</span>
+          <span class="lead">{{ lane.tools }} 工具</span>
+        </div>
+        <div class="klane-b">
+          <div
+            v-for="row in lane.rows"
+            :key="row.name"
+            class="svc"
+            :class="{ sel: selected?.name === row.name, warn: issueNames.has(row.name) }"
+            @click="selectSvc(row)"
+          >
+            <div class="nm" :title="row.name">{{ row.name }}</div>
+            <div class="ds">{{ row.description || '暂无描述' }}</div>
+            <div class="mid">
+              <div class="big">{{ row.toolCount }}<span>工具</span></div>
+              <div class="sr">
+                <i :style="{ width: (rateOf(row.name) ?? 0) + '%', background: rateTone(row.name) }"></i>
+              </div>
+            </div>
+            <div class="ft">
+              <span>{{ row.serverGroup || 'default' }}</span>
+              <span>{{ rateText(row.name) }}</span>
+              <span class="t" @click.stop="goDetail(row)">详情 →</span>
+            </div>
+          </div>
+          <div v-if="!lane.rows.length" class="empty">暂无服务</div>
+        </div>
+      </div>
+    </div>
 
-    <!-- 首屏用骨架行，刷新时仍用遮罩：避免空表 + 灰罩先闪一帧 -->
-    <TableSkeleton v-if="loading && !rows.length" :rows="8" :columns="8" />
-    <el-table
-      v-else
-      v-loading="loading"
-      :data="paged"
-      :height="tableHeight"
-      :row-class-name="() => (app.tableDensity === 'compact' ? '' : '')"
-      class="service-table"
-      @row-click="goDetail"
-    >
-      <!-- 行点击即进详情，名称渲染为深色主标识（不再常驻链接蓝），单行省略 -->
-      <el-table-column label="名称" min-width="170" class-name="svc-name-col">
-        <template #default="{ row }">
-          <span class="svc-name mono" :title="row.name">{{ row.name }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="描述" min-width="200">
-        <template #default="{ row }"><span class="text-secondary">{{ display(row.description) }}</span></template>
-      </el-table-column>
-      <el-table-column label="协议" width="120" class-name="nowrap-col">
-        <template #default="{ row }"><span class="mono">{{ display(row.protocol) }}</span></template>
-      </el-table-column>
-      <el-table-column label="版本" width="100">
-        <template #default="{ row }">
-          <StatusBadge v-if="row.version" status="published" :version="row.version" />
-          <span v-else class="empty-value">--</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="工具" width="70" align="right">
-        <template #default="{ row }"><span class="mono">{{ display(row.toolCount) }}</span></template>
-      </el-table-column>
-      <el-table-column label="生效" width="140">
-        <template #default="{ row }">
-          <StatusBadge v-if="row.status === 'online'" status="effective" />
-          <span v-else class="empty-value">--</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="负责人" width="110">
-        <template #default="{ row }">{{ display(row.owner) }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="96" fixed="right">
-        <template #default="{ row }">
-          <el-button text size="small" class="op-btn" :icon="Edit" title="编辑" aria-label="编辑" @click.stop="goEdit(row)" />
-          <el-dropdown trigger="click" @command="(c: 'toggle' | 'publish' | 'delete') => onMenuCommand(row, c)">
-            <el-button text size="small" class="op-btn" :icon="MoreFilled" title="更多" aria-label="更多" @click.stop />
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item v-if="row.status === 'online'" v-perm="'developer'" command="toggle">下线服务</el-dropdown-item>
-                <el-dropdown-item v-else v-perm="'developer'" command="toggle">上线服务</el-dropdown-item>
-                <el-dropdown-item command="publish">发布新版本</el-dropdown-item>
-                <el-dropdown-item command="delete" divided class="dd-danger">删除服务</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-        </template>
-      </el-table-column>
-      <template #empty>
-        <EmptyState
-          v-if="!loading"
-          title="还没有 MCP 服务"
-          desc="从 Nacos 注册服务开始，或从 YApi 批量导入接口。"
-        >
-          <el-button v-perm="'developer'" type="primary" @click="router.push('/service/create')">创建 MCP 服务</el-button>
-          <el-button v-perm="'developer'" @click="router.push('/yapi')">从 YApi 导入</el-button>
-        </EmptyState>
-      </template>
-    </el-table>
+    <div class="grid g13">
+      <!-- 分组概览 -->
+      <div class="card">
+        <div class="ch">
+          <h2>服务分组</h2>
+          <span class="hint">分组名 = Agent 侧虚拟 Server 名</span>
+          <div class="r"><span>{{ groupStats.length }} 组</span></div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>分组</th>
+              <th style="text-align: right">服务</th>
+              <th style="text-align: right">工具</th>
+              <th style="text-align: right">已上线</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="g in groupStats" :key="g.group">
+              <td class="sname">{{ g.group }}</td>
+              <td class="num">{{ g.services }}</td>
+              <td class="num">{{ g.tools }}</td>
+              <td class="num">{{ g.online }} / {{ g.services }}</td>
+            </tr>
+            <tr v-if="!groupStats.length">
+              <td colspan="4"><div class="empty">暂无分组</div></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
-    <el-pagination
-      v-model:current-page="pageNo"
-      v-model:page-size="pageSize"
-      :total="filtered.length"
-      :page-sizes="[10, 20, 50, 100]"
-      layout="total, sizes, prev, pager, next"
-      background
-      style="margin-top: var(--space-4); justify-content: flex-end"
-      @size-change="pageNo = 1"
-    />
+      <!-- 客户端接入 -->
+      <div class="card">
+        <div class="ch">
+          <h2>客户端接入</h2>
+          <span class="hint">{{ selected?.name || '选择左侧服务' }}</span>
+          <div class="r">
+            <button class="btn sm" type="button" :disabled="!configText" @click="copyConfig">复制配置</button>
+          </div>
+        </div>
+        <div class="pad" style="padding-top: 10px">
+          <div v-if="connLoading" class="empty">正在读取接入信息…</div>
+          <div v-else-if="connError" class="empty">{{ connError }}</div>
+          <div v-else-if="conn" class="code wrap">
+            <span class="c">// {{ conn.transport }} · {{ conn.toolPrefix }}* · {{ conn.tools.length }} 个工具</span>
+            <pre class="raw">{{ configText }}</pre>
+          </div>
+          <div v-else class="empty">选择左侧服务查看接入配置</div>
+          <div v-if="conn" class="note" style="margin: 10px 0 0">
+            端点按分组聚合：{{ conn.hint || '同一分组内的工具共享一个 /mcp 端点，工具名带服务前缀避免冲突。' }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 服务目录 -->
+    <div class="card">
+      <div class="ch pad">
+        <h2>服务目录</h2>
+        <span class="hint">共 {{ filtered.length }} 个服务 · 点击行查看接入</span>
+        <div class="r">
+          <button class="btn" type="button" @click="load">刷新</button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>服务</th>
+            <th>分组</th>
+            <th>版本</th>
+            <th style="text-align: right">工具</th>
+            <th style="text-align: right">近期调用</th>
+            <th style="text-align: right">成功率</th>
+            <th>状态</th>
+            <th>负责人</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="row in paged"
+            :key="row.name"
+            class="row-click"
+            :class="{ 'row-sel': selected?.name === row.name }"
+            @click="selectSvc(row)"
+          >
+            <td>
+              <div class="sname">{{ row.name }}</div>
+              <div class="dim" style="font-size: 10px">{{ row.description || '—' }}</div>
+            </td>
+            <td class="mono dim">{{ row.serverGroup || 'default' }}</td>
+            <td class="num">{{ row.version ? 'v' + row.version : '--' }}</td>
+            <td class="num">{{ row.toolCount }}</td>
+            <td class="num">{{ callsOf(row.name) == null ? '--' : formatNumber(callsOf(row.name) as number) }}</td>
+            <td class="num" :style="{ color: rateTone(row.name) }">
+              {{ rateOf(row.name) == null ? '--' : (rateOf(row.name) as number).toFixed(1) + '%' }}
+            </td>
+            <td>
+              <span class="st" :class="row.status === 'online' ? 'ok' : 'dim'">{{ row.status === 'online' ? '已上线' : '未上线' }}</span>
+            </td>
+            <td class="dim">{{ row.owner || '—' }}</td>
+            <td @click.stop>
+              <div class="row-act txt">
+                <button v-perm="'developer'" type="button" @click="goEdit(row)">编辑</button>
+                <button v-perm="'developer'" type="button" @click="toggleStatus(row)">
+                  {{ row.status === 'online' ? '下线' : '上线' }}
+                </button>
+                <button v-perm="'developer'" type="button" @click="onPublish(row)">发布</button>
+                <button v-perm="'developer'" class="danger" type="button" @click="onDelete(row)">删除</button>
+              </div>
+            </td>
+          </tr>
+          <tr v-if="loading && !rows.length">
+            <td colspan="9"><div class="empty">正在读取 Nacos 服务列表…</div></td>
+          </tr>
+          <tr v-else-if="!paged.length">
+            <td colspan="9"><div class="empty">没有匹配的服务</div></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="pager">
+        <span>第 {{ pageNo }} / {{ totalPages }} 页 · 共 {{ filtered.length }} 个</span>
+        <button class="btn sm" type="button" :disabled="pageNo <= 1" @click="pageNo--">上一页</button>
+        <button class="btn sm" type="button" :disabled="pageNo >= totalPages" @click="pageNo++">下一页</button>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.service-table :deep(.el-table__row) {
-  cursor: pointer;
-}
-/* 名称=主标识：深文字色立主体（行点击进详情，不再常驻链接蓝） */
-.svc-name {
-  color: var(--text-primary);
-  font-weight: 500;
-}
-/* 名称/协议列单行不换，行高整齐；title 悬浮看全名 */
-:deep(.svc-name-col) .cell,
-:deep(.nowrap-col) .cell {
-  white-space: nowrap;
+/* 服务分组 / 客户端接入同排：两卡等高，避免底边错位、下方留白 */
+.grid.g13 {
+  align-items: stretch;
 }
 </style>

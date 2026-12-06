@@ -7,6 +7,7 @@ import 'element-plus/dist/index.css'
 import '@/styles/tokens.css'
 import '@/styles/element.scss'
 import '@/styles/global.scss'
+import '@/styles/console.scss'
 
 import App from './App.vue'
 import { router } from './router'

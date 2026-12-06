@@ -4,21 +4,16 @@
  * 浅色杂志式 hero 概览（顶部状态渐变条 + 状态文案/药丸 + 发丝线分割的 6 格大数字统计带，count-up 与 stagger 入场）、QPS+成功率双轴折线（10s 轮询）、服务健康度环图、耗时/调用量 TopN 条形（前三名奖牌标记）、错误摘要、实例健康清单
  * MonitorOverview 新形状：instances.{online,total,offline,disabled}、totalTools、serviceCount、totalCalls、hourCallCount、successRate、topTools、topErrors、servicesHealth、services
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Check, CopyDocument, InfoFilled, Refresh } from '@/components/icons'
+import { Check, CopyDocument, Refresh } from '@/components/icons'
 import { ElMessage } from 'element-plus'
 import { monitorApi } from '@/api/monitor'
-import { useAppStore } from '@/stores/app'
-import PageHeader from '@/components/PageHeader.vue'
-import EmptyState from '@/components/EmptyState.vue'
-import StatusBadge from '@/components/StatusBadge.vue'
 import { useChart, useCountUp, chartPalette, chartGrid, chartAxis, chartTooltip, hexAlpha } from '@/utils/chart'
 import { abbrNumber, formatNumber, latencyText, percent, timeText } from '@/utils/format'
 import type { InstanceMetrics, MonitorOverview } from '@/types'
 
 const router = useRouter()
-const app = useAppStore()
 
 const loading = ref(true)
 const refreshing = ref(false)
@@ -138,29 +133,24 @@ const instancesTone = computed<'default' | 'danger'>(() => (instancesSubTone.val
 /* 成功率迷你走势（放在图表卡头部，替代被移除的第二条 Y 轴） */
 const rateValues = computed(() => (overview.value?.qpsSeries ?? []).map((p) => p.successRate))
 /** 迷你走势的 polyline 点串（60×18 viewBox） */
-const rateSpark = computed(() => {
-  const vals = rateValues.value
+function sparkOf(vals: number[], h = 18, w = 60) {
   if (vals.length < 2) return ''
   const min = Math.min(...vals)
   const span = Math.max(...vals) - min || 1
   return vals
-    .map((v, i) => `${((i / (vals.length - 1)) * 60).toFixed(1)},${(18 - ((v - min) / span) * 18).toFixed(1)}`)
+    .map((v, i) => `${((i / (vals.length - 1)) * w).toFixed(1)},${(h - ((v - min) / span) * h).toFixed(1)}`)
     .join(' ')
-})
+}
+const rateSpark = computed(() => sparkOf(rateValues.value))
+const callsSpark = computed(() => sparkOf(bucketCalls.value))
+const latencySpark = computed(() => sparkOf((overview.value?.services ?? []).map((s) => s.avgLatencyMs)))
 
 /* ---- 空库态：还没接入任何服务时，用「四步上手清单」替代空图表与空榜单 ---- */
 const needsOnboarding = computed(() => {
   const o = overview.value
   return !!o && o.serviceCount === 0 && o.totalCalls === 0
 })
-/** 三张榜单各自是否有数据：只渲染有数据的卡，全空则合并成一条提示（不再并排三个"空框"） */
-const rankedHasData = computed(() => [
-  healthTotal.value > 0,
-  topN.value.length > 0,
-  callsTopN.value.length > 0
-])
-const cardsEmpty = computed(() => rankedHasData.value.every((has) => !has))
-const visibleCards = computed(() => rankedHasData.value.filter(Boolean).length)
+
 interface OnboardStep {
   title: string
   desc: string
@@ -313,60 +303,6 @@ const { host: qpsHost } = useChart(
 const shortToolName = (n: string) => (n.includes('_tools_') ? n.split('_tools_')[1] : n)
 /* 榜单轴标签保持纯文本：奖牌 emoji 在不同系统上字重/基线不一致，反而破坏对齐 */
 
-/* ---- 耗时 TopN 条形（topTools 按 avgLatencyMs 排序前端截取，反转后大值在上） ---- */
-const topN = computed(() =>
-  [...(overview.value?.topTools ?? [])]
-    .sort((a, b) => b.avgLatencyMs - a.avgLatencyMs)
-    .slice(0, 10)
-    .reverse()
-)
-function barTip(params: unknown): string {
-  const p = (Array.isArray(params) ? params[0] : params) as TipParam
-  if (!p) return ''
-  return `${p.marker ?? ''}${p.name ?? ''}&nbsp;&nbsp;<b style="font-family:var(--font-mono)">${latencyText(Number(p.value))}</b>`
-}
-const { host: topNHost } = useChart(
-  () => {
-    const p = chartPalette()
-    return {
-      grid: { ...chartGrid, left: 132 },
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: { type: 'shadow' },
-        formatter: barTip,
-        ...chartTooltip()
-      },
-      xAxis: { type: 'value', ...chartAxis() },
-      yAxis: {
-        type: 'category',
-        data: topN.value.map((t) => shortToolName(t.toolName)),
-        ...chartAxis(),
-        splitLine: { show: false },
-        axisLabel: { ...chartAxis().axisLabel, width: 120, overflow: 'truncate' as const }
-      },
-      series: [
-        {
-          type: 'bar',
-          data: topN.value.map((t) => t.avgLatencyMs),
-          barWidth: 14,
-          /* 耗时条用主色的浅调：耗时是"次要读数"，不是告警；
-             上一版用琥珀黄，与调用量图的墨蓝并列时会被误读成"黄的这批有问题" */
-          itemStyle: { borderRadius: [0, 4, 4, 0], color: hexAlpha(p.accent, 0.55) },
-          label: {
-            show: true,
-            position: 'right' as const,
-            color: p.textSecondary,
-            fontFamily: 'Geist Mono, monospace',
-            fontSize: 12,
-            formatter: (x: { value?: unknown }) => latencyText(x.value as number)
-          }
-        }
-      ]
-    }
-  },
-  [topN]
-)
-
 /* ---- 服务健康度环图（servicesHealth：healthy/warning/unhealthy） ---- */
 const health = computed(() => overview.value?.servicesHealth)
 const healthTotal = computed(() => {
@@ -391,1159 +327,387 @@ const donutFocus = computed<{ num: number; label: string; tone: 'success' | 'war
   return { num: healthTotal.value, label: '个服务运行正常', tone: 'success' }
 })
 
-interface PieTipParam {
-  name?: string
-  value?: number
-  percent?: number
-  marker?: string
-}
-function pieTip(p: unknown): string {
-  const d = p as PieTipParam
-  return `${d.marker ?? ''}${d.name ?? ''}&nbsp;&nbsp;<b style="font-family:var(--font-mono)">${d.value ?? 0}</b> 个服务（${(d.percent ?? 0).toFixed(1)}%）`
-}
-
-const { host: healthHost } = useChart(
-  () => {
-    const p = chartPalette()
-    return {
-      tooltip: {
-        trigger: 'item',
-        formatter: pieTip,
-        ...chartTooltip()
-      },
-      legend: {
-        bottom: 0,
-        icon: 'circle',
-        itemWidth: 8,
-        itemHeight: 8,
-        itemGap: 16,
-        textStyle: { color: p.textSecondary, fontSize: 12 }
-      },
-      series: [
-        {
-          type: 'pie',
-          radius: ['58%', '80%'],
-          center: ['50%', '42%'],
-          label: { show: false },
-          labelLine: { show: false },
-          /* 扇形分隔线用卡片底色（暗色下不再露白边） */
-          itemStyle: { borderColor: p.elevated, borderWidth: 2 },
-          emphasis: { scaleSize: 4 },
-          data: [
-            { name: '健康', value: health.value?.healthy ?? 0, itemStyle: { color: p.success } },
-            { name: '告警', value: health.value?.warning ?? 0, itemStyle: { color: p.warning } },
-            { name: '异常', value: health.value?.unhealthy ?? 0, itemStyle: { color: p.danger } }
-          ]
-        }
-      ]
-    }
-  },
-  [health]
+/* 环形图用纯 SVG（原型是圆环 + 右侧分桶条），比例自己算，不引 echarts */
+const healthPct = computed(() =>
+  healthTotal.value ? Math.round(((health.value?.healthy ?? 0) / healthTotal.value) * 100) : 0
 )
-
-/* ---- 调用量 TopN 工具（topTools 按 total 排序，大值在上） ---- */
-const callsTopN = computed(() =>
-  [...(overview.value?.topTools ?? [])]
-    .sort((a, b) => b.total - a.total)
-    .slice(0, 10)
-    .reverse()
-)
-
-function callsTip(params: unknown): string {
-  const p = (Array.isArray(params) ? params[0] : params) as TipParam & { dataIndex?: number }
-  if (!p) return ''
-  const d = callsTopN.value[p.dataIndex ?? 0]
-  if (!d) return ''
+const healthRows = computed(() => {
+  const h = health.value
+  const total = healthTotal.value || 1
   return [
-    `<span style="font-family:var(--font-mono)">${d.toolName}</span>`,
-    `调用量&nbsp;&nbsp;<b style="font-family:var(--font-mono)">${formatNumber(d.total)}</b> 次`,
-    `成功率&nbsp;&nbsp;<b style="font-family:var(--font-mono)">${percent(d.successRate)}</b>`
-  ].join('<br/>')
-}
+    { label: '健康', n: h?.healthy ?? 0, pct: ((h?.healthy ?? 0) / total) * 100, cls: 'ok' },
+    { label: '告警', n: h?.warning ?? 0, pct: ((h?.warning ?? 0) / total) * 100, cls: 'warn' },
+    { label: '异常', n: h?.unhealthy ?? 0, pct: ((h?.unhealthy ?? 0) / total) * 100, cls: 'bad' }
+  ]
+})
+/* 环：C = 2πr，r=52 → 326.7；健康段与告警段依次接续 */
+const RING_C = 2 * Math.PI * 52
+const ringHealthy = computed(() => ((health.value?.healthy ?? 0) / (healthTotal.value || 1)) * RING_C)
+const ringWarning = computed(() => ((health.value?.warning ?? 0) / (healthTotal.value || 1)) * RING_C)
 
-const { host: callsHost } = useChart(
-  () => {
-    const p = chartPalette()
-    return {
-      grid: { ...chartGrid, left: 132 },
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: { type: 'shadow' },
-        formatter: callsTip,
-        ...chartTooltip()
-      },
-      xAxis: { type: 'value', ...chartAxis() },
-      yAxis: {
-        type: 'category',
-        data: callsTopN.value.map((t) => shortToolName(t.toolName)),
-        ...chartAxis(),
-        splitLine: { show: false },
-        axisLabel: { ...chartAxis().axisLabel, width: 120, overflow: 'truncate' as const }
-      },
-      series: [
-        {
-          type: 'bar',
-          data: callsTopN.value.map((t) => t.total),
-          barWidth: 14,
-          itemStyle: { borderRadius: [0, 4, 4, 0], color: p.accent },
-          label: {
-            show: true,
-            position: 'right' as const,
-            color: p.textSecondary,
-            fontFamily: 'Geist Mono, monospace',
-            fontSize: 12,
-            formatter: (x: { value?: unknown }) => abbrNumber(x.value as number)
-          }
-        }
-      ]
-    }
-  },
-  [callsTopN]
-)
+/* ---- 调用量 TopN 工具（topTools 按 total 排序，右卡条形列表用） ---- */
+
+/* 右卡条形列表：Top5 + 以最大值为基准的宽度 */
+const callsTop = computed(() => {
+  const list = [...(overview.value?.topTools ?? [])].sort((a, b) => b.total - a.total).slice(0, 5)
+  const max = list[0]?.total || 1
+  return list.map((t) => ({ name: shortToolName(t.toolName), full: t.toolName, total: t.total, pct: (t.total / max) * 100 }))
+})
+/** 峰值耗时归属哪个工具：给「峰值耗时」格补上下文 */
+const slowestTool = computed(() => {
+  const t = [...(overview.value?.topTools ?? [])].sort((a, b) => b.avgLatencyMs - a.avgLatencyMs)[0]
+  return t ? shortToolName(t.toolName) : '--'
+})
 
 /* ---- 表格数据 ---- */
-const serviceRows = computed(() => overview.value?.services ?? [])
+const serviceRows = computed(() => [...(overview.value?.services ?? [])].sort((a, b) => b.calls - a.calls))
 const errorRows = computed(() => overview.value?.topErrors ?? [])
 
-/* ---- 明细/错误两卡严格同高：以左表自然高度为准给右卡封顶，右卡超出内部滚动 ---- */
-const detailTableRef = ref<{ $el: HTMLElement } | null>(null)
-const alertMaxHeight = ref<number>()
-let syncRaf = 0
-const syncCardHeight = () => {
-  cancelAnimationFrame(syncRaf)
-  syncRaf = requestAnimationFrame(() => {
-    const h = detailTableRef.value?.$el?.offsetHeight
-    if (h) alertMaxHeight.value = h
-  })
+/* ---- 顶部异常条：第一个不可达实例 + 连续失败次数（原型形态） ---- */
+const offlineIns = computed(() => instances.value.filter((i) => i.status !== 'ONLINE'))
+const alertInst = computed(() => offlineIns.value[0])
+const instanceList = computed(() => instances.value)
+
+/** 成功率条的颜色分档：≥99.9 绿，≥98 琥珀，其余红 */
+function sbarTone(rate: number) {
+  return rate >= 99.9 ? 'ok' : rate >= 98 ? 'warn' : 'bad'
 }
-watch(() => serviceRows.value.length, syncCardHeight, { flush: 'post' })
-onMounted(syncCardHeight)
-onBeforeUnmount(() => cancelAnimationFrame(syncRaf))
 
 function goService(row: { service: string }) {
   router.push(`/monitor/service/${encodeURIComponent(row.service)}`)
 }
-
-/* 实例状态/环境 → StatusBadge 自定义模式（§4.5 徽章语义，状态不只靠颜色） */
-function statusBadge(s: InstanceMetrics['status']) {
-  return s === 'ONLINE'
-    ? { text: '在线', kind: 'success' as const, dot: true }
-    : s === 'DISABLED'
-      ? { text: '已禁用', kind: 'neutral-outline' as const, dot: true }
-      : { text: '离线', kind: 'danger' as const, dot: true }
-}
-function envKind(env?: string) {
-  return env === 'PROD' ? ('danger' as const) : env === 'TEST' ? ('success' as const) : ('neutral' as const)
-}
 </script>
 
 <template>
-  <div class="page">
-    <PageHeader title="仪表盘" desc="网关集群实时运行指标总览">
-      <template #actions>
-        <span class="refresh-chip" :class="{ paused }">
-          <span class="chip-dot"></span>
-          <span class="mono">{{ paused ? '自动刷新已暂停' : lastRefresh ? `最近刷新 ${timeText(lastRefresh)}` : '加载中…' }}</span>
-        </span>
-        <el-button type="primary" :icon="Refresh" :loading="refreshing" @click="onRefresh">刷新</el-button>
-        <span class="header-switches">
-          <el-switch
-            :model-value="!paused"
-            size="small"
-            active-text="自动刷新"
-            :aria-label="paused ? '自动刷新已关闭，打开后每 10 秒刷新' : '自动刷新已开启，关闭后停止轮询'"
-            @update:model-value="(v: boolean | string | number) => (paused = !v)"
-          />
-        </span>
-      </template>
-    </PageHeader>
-
-    <!-- 异常提示条：只在真有异常时出现，一行收口。红色留给真故障，不再用整块红面板 -->
-    <div v-if="overview && heroIssues.length" class="status-note" :class="`is-${heroMood}`">
-      <el-icon class="status-note-icon"><InfoFilled /></el-icon>
-      <strong class="status-note-title">{{ heroTitle }}</strong>
-      <span class="status-note-items">
-        {{ heroIssues.slice(0, 2).map((i) => i.text).join(' · ') }}
-        <template v-if="heroIssues.length > 2"> · 等 {{ heroIssues.length }} 项</template>
-      </span>
-      <router-link to="/system/instance" class="status-note-link">查看实例</router-link>
+  <div class="console">
+    <!-- 异常条：只在真有实例不可达时出现，点名词条 + 连续失败 + 最近错误 -->
+    <div v-if="alertInst" class="alert">
+      <span class="d"></span>
+      <b>{{ alertInst.name }} 不可达</b>
+      <em>
+        连续失败 {{ alertInst.consecutiveFailures ?? 0 }} 次 · 最近轮询 {{ timeText(alertInst.lastSuccessTime) }}
+        <template v-if="alertInst.lastError"> · {{ alertInst.lastError }}</template>
+      </em>
+      <router-link to="/system/instance">查看实例 →</router-link>
     </div>
 
-    <!-- 指标带：3 个主指标（回答"现在健康吗 / 多少量"）+ 3 个次级元信息。
-         副文案只在异常时出现，正常态不重复"全部在线""无失败调用"这类零信息 -->
-    <section v-if="overview" class="stat-band">
-      <div class="stat-primary">
-        <div class="stat-cell">
-          <span class="stat-label">实例在线</span>
-          <span class="stat-value mono" :class="instancesTone === 'danger' ? 'is-danger' : ''">
-            {{ Math.round(dInstances) }}<i class="stat-of">/{{ instancesTotal }}</i>
-          </span>
-          <span v-if="instancesTone === 'danger'" class="stat-sub is-danger">{{ instancesSub }}</span>
-        </div>
-        <div class="stat-cell">
-          <span class="stat-label">成功率</span>
-          <span class="stat-value mono" :class="rateTone === 'success' ? '' : `is-${rateTone}`">
-            {{ dRate.toFixed(1) }}<i class="stat-of">%</i>
-          </span>
-          <span class="stat-sub">平均耗时 {{ latencyText(overview.avgLatencyMs) }}</span>
-        </div>
-        <div class="stat-cell">
-          <span class="stat-label">1h 调用量</span>
-          <span class="stat-value mono">{{ abbrNumber(Math.round(dCalls)) }}</span>
-          <span v-if="totalFail" class="stat-sub is-danger">失败 {{ formatNumber(totalFail) }} 次</span>
+    <div class="head">
+      <div>
+        <h1>仪表盘</h1>
+        <div class="sub">
+          网关集群实时运行指标 · {{ instancesTotal }} 个实例聚合，10 秒轮询<template v-if="lastRefresh">
+            · 最近刷新 {{ timeText(lastRefresh) }}</template
+          >
         </div>
       </div>
-      <div class="stat-secondary">
-        <div class="meta-row"><span class="meta-label">服务</span><b class="meta-value mono">{{ formatNumber(Math.round(dServices)) }}</b></div>
-        <div class="meta-row"><span class="meta-label">工具</span><b class="meta-value mono">{{ formatNumber(Math.round(dTools)) }}</b></div>
-        <div class="meta-row"><span class="meta-label">累计调用</span><b class="meta-value mono">{{ abbrNumber(Math.round(dTotalCalls)) }}</b></div>
+      <div class="acts">
+        <div class="seg">
+          <button type="button" :class="{ on: !paused }" @click="paused = false">自动刷新</button>
+          <button type="button" :class="{ on: paused }" @click="paused = true">已暂停</button>
+        </div>
+        <button class="btn" type="button" :disabled="refreshing" @click="onRefresh">
+          {{ refreshing ? '刷新中…' : '刷新' }}
+        </button>
+        <button class="btn pri" type="button" @click="router.push('/service/create')">新建服务</button>
       </div>
-    </section>
-    <!-- 首屏骨架：结构对齐指标带，避免数据到达时跳高（§4.7 不用全屏遮罩） -->
-    <section v-if="!overview" class="stat-band" aria-busy="true">
-      <div class="stat-primary">
-        <div v-for="i in 3" :key="i" class="stat-cell">
-          <div class="sk-line" style="width: 52px; height: 12px"></div>
-          <div class="sk-line" style="width: 78px; height: 24px; margin-top: 12px"></div>
-        </div>
-      </div>
-      <div class="stat-secondary">
-        <div v-for="i in 3" :key="`m${i}`" class="meta-row">
-          <div class="sk-line" style="width: 40px; height: 12px"></div>
-          <div class="sk-line" style="width: 44px; height: 12px"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 空库态：没有服务也没有调用时，用「四步上手 + 可复制配置」替代空图表与三张空卡 -->
-    <section v-if="needsOnboarding" class="onboard">
-      <div class="onboard-main">
-        <header class="onboard-head">
-          <h2 class="onboard-title">开始使用星枢</h2>
-          <p class="onboard-sub">完成下面 4 步，这里会显示实时调用量、延迟与健康度</p>
-        </header>
-        <div class="onboard-progress" role="img" :aria-label="`已完成 ${onboardDone} / ${onboardSteps.length} 步`">
-          <span class="onboard-progress-bar" :style="{ width: `${onboardPercent}%` }"></span>
-        </div>
-        <p class="onboard-count">已完成 {{ onboardDone }} / {{ onboardSteps.length }} 步</p>
-        <ol class="onboard-steps">
-          <li v-for="(s, i) in onboardSteps" :key="s.title" class="onboard-step" :class="{ done: s.done }">
-            <span class="step-index" aria-hidden="true">
-              <el-icon v-if="s.done"><Check /></el-icon>
-              <template v-else>{{ i + 1 }}</template>
-            </span>
-            <div class="step-body">
-              <p class="step-title">{{ s.title }}</p>
-              <p class="step-desc">{{ s.desc }}</p>
-            </div>
-            <router-link :to="s.to" class="step-action">{{ s.done ? '已完成' : '去处理' }}</router-link>
-          </li>
-        </ol>
-      </div>
-      <aside class="onboard-side">
-        <h3 class="side-title">快速验证</h3>
-        <p class="side-desc">把实例地址填进任意 MCP 客户端，即可看到工具列表。</p>
-        <pre class="side-code mono">{{ quickstart }}</pre>
-        <el-button :icon="CopyDocument" @click="copyQuickstart">复制配置</el-button>
-      </aside>
-    </section>
-
-    <template v-else>
-    <!-- 有流量：QPS 主图；加载中：骨架。零流量走下面的"下一步"面板，不再挂一张空图表卡 -->
-    <el-card
-      v-if="hasTraffic || loading"
-      shadow="never"
-      class="chart-card hero-card"
-      style="--tone-color: var(--accent)"
-    >
-      <template #header>
-        <div class="card-header-row">
-          <div class="card-title-group">
-            <h3 class="card-title">调用量</h3>
-            <p class="card-hint">近 1 小时 · 5 分钟粒度</p>
-          </div>
-          <!-- 成功率从第二条 Y 轴搬到这里：大数字给结论，迷你走势给趋势 -->
-          <div v-if="hasTraffic" class="chart-kpi">
-            <span class="kpi-label">成功率</span>
-            <strong class="kpi-value mono">{{ dRate.toFixed(1) }}%</strong>
-            <svg v-if="rateSpark" class="kpi-spark" viewBox="0 0 60 18" width="60" height="18" aria-hidden="true">
-              <polyline :points="rateSpark" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            </svg>
-          </div>
-        </div>
-      </template>
-      <div class="chart-wrap">
-        <!-- 稀疏时保留容器尺寸（ECharts 已按此初始化），只把图形淡出，避免 resize 拿到 0 宽高 -->
-        <div :class="{ 'is-dimmed': sparseSeries }" ref="qpsHost" class="chart chart-lg"></div>
-        <div v-if="!hasTraffic" class="chart-mask">
-          <div class="sk-line sk-chart" style="width: 92%"></div>
-          <div class="sk-line sk-chart" style="width: 66%"></div>
-          <div class="sk-line sk-chart" style="width: 80%"></div>
-        </div>
-        <div v-else-if="sparseSeries" class="chart-note">
-          <p class="note-title">样本太少，画不出曲线</p>
-          <p class="note-desc">近 1 小时只有 {{ activeBuckets }} / {{ series.length }} 个时段有调用，满 4 个时段后恢复趋势图</p>
-        </div>
-      </div>
-    </el-card>
-
-    <!-- 已配置但零流量：这是页面唯一缺的"下一步"，给动作而不是四个空框 -->
-    <section v-else class="idle-panel">
-      <div class="idle-lead">
-        <p class="idle-eyebrow">已就绪 · 暂无流量</p>
-        <h3 class="idle-title">等第一次工具调用</h3>
-        <p class="idle-desc">
-          {{ serviceTotal }} 个服务、{{ toolTotal }} 个工具、{{ instancesOnline }}/{{ instancesTotal }} 个实例在线，近 1
-          小时没有任何调用。产生流量后，QPS 曲线、服务健康度与耗时排行会出现在这里。
-        </p>
-      </div>
-      <div class="idle-actions">
-        <el-button type="primary" @click="router.push('/debug')">去调试台试跑</el-button>
-        <el-button :icon="CopyDocument" @click="copyQuickstart">复制 MCP 配置</el-button>
-      </div>
-    </section>
-
-    <!-- 榜单：只渲染有数据的卡（3 张时 5:6:6，缺项时自动等分，不留空格子） -->
-    <div v-if="!cardsEmpty" class="chart-grid" :class="`cols-${visibleCards}`">
-      <el-card v-if="healthTotal" shadow="never" class="chart-card" :style="{ '--tone-color': `var(--${healthMood})` }">
-        <template #header>
-          <div class="card-header-row">
-            <span>服务健康度</span>
-            <span class="card-hint">近 1 小时按成功率分桶</span>
-          </div>
-        </template>
-        <div class="chart-wrap">
-          <div ref="healthHost" class="chart chart-sm"></div>
-          <div class="donut-center">
-            <p class="donut-num mono" :class="`is-${donutFocus.tone}`">{{ donutFocus.num }}</p>
-            <p class="donut-label">{{ donutFocus.label }}</p>
-          </div>
-        </div>
-      </el-card>
-      <el-card v-if="topN.length" shadow="never" class="chart-card" style="--tone-color: var(--accent)">
-        <template #header>
-          <div class="card-header-row">
-            <span>耗时 TopN 工具</span>
-            <span class="card-hint">按平均耗时排序 · 前 10</span>
-          </div>
-        </template>
-        <div class="chart-wrap">
-          <div ref="topNHost" class="chart chart-sm"></div>
-        </div>
-      </el-card>
-      <el-card v-if="callsTopN.length" shadow="never" class="chart-card" style="--tone-color: var(--accent)">
-        <template #header>
-          <div class="card-header-row">
-            <span>调用量 TopN 工具</span>
-            <span class="card-hint">按近 1 小时累计调用 · 前 10</span>
-          </div>
-        </template>
-        <div class="chart-wrap">
-          <div ref="callsHost" class="chart chart-sm"></div>
-        </div>
-      </el-card>
     </div>
 
-    <!-- 明细与错误 -->
-    <div class="table-grid">
-      <el-card shadow="never" class="panel-card" style="--tone-color: var(--accent)">
-        <template #header>
-          <div class="card-header-row">
-            <span>服务/工具实时明细</span>
-            <!-- 紧凑档只影响表格行高，放回它真正作用的表头，不再占用页面级工具条 -->
-            <el-switch
-              :model-value="app.tableDensity === 'compact'"
-              size="small"
-              active-text="紧凑"
-              @update:model-value="(v: boolean | string | number) => app.setTableDensity(v ? 'compact' : 'comfortable')"
-            />
-          </div>
-        </template>
-        <el-table ref="detailTableRef" :data="serviceRows" v-loading="loading" @row-click="goService">
-          <!-- 首列吸收容器剩余宽度：单行数据时右侧不再空出一块 -->
-          <el-table-column label="服务" prop="service" min-width="220">
-            <template #default="{ row }"><a class="mono">{{ row.service }}</a></template>
-          </el-table-column>
-          <el-table-column label="调用量" width="84" align="right">
-            <template #default="{ row }"><span class="mono">{{ abbrNumber(row.calls) }}</span></template>
-          </el-table-column>
-          <el-table-column label="失败" width="70" align="right">
-            <template #default="{ row }">
-              <span class="mono" :class="row.fail ? 'text-danger' : 'text-tertiary'">{{ row.fail }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="成功率" width="96" align="right">
-            <template #default="{ row }">
-              <span class="mono" :class="row.successRate >= 99 ? 'text-success' : 'text-danger'">{{ percent(row.successRate) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="耗时(均/峰)" width="140" align="right">
-            <template #default="{ row }">
-              <span class="mono">{{ latencyText(row.avgLatencyMs) }}&thinsp;/&thinsp;{{ latencyText(row.maxLatencyMs) }}</span>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <EmptyState v-if="!loading" compact title="暂无流量" />
-          </template>
-        </el-table>
-      </el-card>
+    <!-- 指标带：4 格，单位紧跟数值，副文案给上下文 -->
+    <div v-if="overview" class="metrics">
+      <div class="metric">
+        <div class="lb">实例在线<span>{{ instancesOnline }} / {{ instancesTotal }}</span></div>
+        <div class="val">{{ instancesOnline }}<small>个</small></div>
+        <div class="ft">{{ instancesSub }}</div>
+        <div class="spark">
+          <i v-for="ins in instanceList" :key="ins.id" :class="ins.status === 'ONLINE' ? 'ok' : 'bad'"></i>
+          <i v-if="!instanceList.length"></i>
+        </div>
+      </div>
+      <div class="metric">
+        <div class="lb">成功率<span>近 1h</span></div>
+        <div class="val">{{ dRate.toFixed(1) }}<small>%</small></div>
+        <div class="ft">
+          平均耗时 {{ latencyText(overview.avgLatencyMs) }}
+          <span class="delta" :class="rateTone === 'success' ? 'up' : 'down'">{{ rateTone === 'success' ? '达标' : '注意' }}</span>
+        </div>
+        <div class="spark">
+          <svg viewBox="0 0 60 18" preserveAspectRatio="none" aria-hidden="true">
+            <polyline v-if="rateSpark" :points="rateSpark" fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-linejoin="round" />
+          </svg>
+        </div>
+      </div>
+      <div class="metric">
+        <div class="lb">1h 调用量<span>工具调用</span></div>
+        <div class="val">{{ abbrNumber(Math.round(dCalls)) }}<small>次</small></div>
+        <div class="ft">
+          失败 {{ formatNumber(totalFail) }} 次<template v-if="callCount1h">
+            · 失败率 {{ ((totalFail / Math.max(callCount1h, 1)) * 100).toFixed(1) }}%</template
+          >
+        </div>
+        <div class="spark">
+          <svg viewBox="0 0 60 18" preserveAspectRatio="none" aria-hidden="true">
+            <polyline v-if="callsSpark" :points="callsSpark" fill="var(--accent-subtle)" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round" />
+          </svg>
+        </div>
+      </div>
+      <div class="metric">
+        <div class="lb">峰值耗时<span>全工具</span></div>
+        <div class="val">{{ Math.round(overview.maxLatencyMs) }}<small>ms</small></div>
+        <div class="ft">最慢 {{ slowestTool }} · 平均 {{ latencyText(overview.avgLatencyMs) }}</div>
+        <div class="spark">
+          <svg viewBox="0 0 60 18" preserveAspectRatio="none" aria-hidden="true">
+            <polyline v-if="latencySpark" :points="latencySpark" fill="none" stroke="var(--c-dim)" stroke-width="1.2" stroke-linejoin="round" />
+          </svg>
+        </div>
+      </div>
+    </div>
+    <div v-else class="card"><div class="empty" style="border: 0">正在加载运行指标…</div></div>
 
-      <el-card shadow="never" class="panel-card" style="--tone-color: var(--danger)">
-        <template #header>
-          <div class="card-header-row">
-            <span>最近错误</span>
-            <span class="card-hint">近 1 小时 · 按失败数排序</span>
-          </div>
-        </template>
-        <div v-loading="loading" class="alert-body" :style="alertMaxHeight ? { maxHeight: `${alertMaxHeight}px` } : undefined">
-          <ul v-if="errorRows.length" class="alert-list">
-            <li v-for="e in errorRows" :key="e.service" class="alert-item">
-              <div class="alert-head">
-                <span class="mono alert-service">{{ e.service }}</span>
-                <span class="mono alert-count">{{ e.failCount }} 次失败</span>
+    <!-- 空库态：四步上手 + 可复制配置 -->
+    <template v-if="overview && needsOnboarding">
+      <div class="grid g13">
+        <div class="card">
+          <div class="ch"><h2>开始使用星枢</h2><span class="hint">完成下面 4 步，这里会显示实时调用量与健康度</span></div>
+          <ol class="onboard">
+            <li v-for="(s, i) in onboardSteps" :key="s.title" :class="{ done: s.done }">
+              <span class="ix">
+                <el-icon v-if="s.done"><Check /></el-icon>
+                <template v-else>{{ i + 1 }}</template>
+              </span>
+              <div class="obody">
+                <p class="ot">{{ s.title }}</p>
+                <p class="od">{{ s.desc }}</p>
               </div>
-              <p class="alert-msg" :title="e.lastError">{{ e.lastError }}</p>
+              <router-link :to="s.to">{{ s.done ? '已完成' : '去处理' }}</router-link>
             </li>
-          </ul>
-          <div v-else-if="!loading" class="alert-ok">
-            <span class="ok-dot"></span>
-            <span>全部正常 · 近一小时内没有调用失败</span>
+          </ol>
+        </div>
+        <div class="card">
+          <div class="ch"><h2>快速验证</h2><span class="hint">填进任意 MCP 客户端</span></div>
+          <div class="code" style="margin: 10px 15px 0">{{ quickstart }}</div>
+          <div style="padding: 12px 15px 14px"><button class="btn" type="button" @click="copyQuickstart">复制配置</button></div>
+        </div>
+      </div>
+    </template>
+
+    <template v-else-if="overview">
+      <div class="grid">
+        <div class="card">
+          <div class="ch">
+            <h2>调用量</h2>
+            <span class="hint">近 1 小时 · 5 分钟粒度</span>
+            <div class="r">
+              <span class="lg"><i class="ok"></i>调用次数 {{ abbrNumber(callCount1h) }}</span>
+              <span class="lg"><i class="bad"></i>失败 {{ formatNumber(totalFail) }}</span>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <div ref="qpsHost" class="chart"></div>
+            <div v-if="!hasTraffic" class="chart-empty">近 1 小时暂无调用</div>
           </div>
         </div>
-      </el-card>
-    </div>
+        <div class="card">
+          <div class="ch"><h2>服务健康度</h2><span class="hint">按成功率分桶</span></div>
+          <div class="donut">
+            <div class="ring">
+              <svg width="128" height="128" viewBox="0 0 128 128">
+                <circle cx="64" cy="64" r="52" fill="none" stroke="var(--c-soft)" stroke-width="13" />
+                <circle
+                  cx="64"
+                  cy="64"
+                  r="52"
+                  fill="none"
+                  stroke="var(--success)"
+                  stroke-width="13"
+                  :stroke-dasharray="`${ringHealthy} ${RING_C}`"
+                />
+                <circle
+                  cx="64"
+                  cy="64"
+                  r="52"
+                  fill="none"
+                  stroke="var(--warning)"
+                  stroke-width="13"
+                  :stroke-dasharray="`${ringWarning} ${RING_C}`"
+                  :stroke-dashoffset="-ringHealthy"
+                />
+              </svg>
+              <div class="c">
+                <b>{{ healthPct }}<span>%</span></b>
+                <span>{{ health?.healthy ?? 0 }} / {{ healthTotal }} 健康</span>
+              </div>
+            </div>
+            <div class="hl">
+              <div v-for="h in healthRows" :key="h.label" class="hrow">
+                <div class="k"><i :class="h.cls"></i>{{ h.label }}<b>{{ h.n }}</b></div>
+                <div class="ln"><i :class="h.cls" :style="{ width: `${h.pct}%` }"></i></div>
+              </div>
+            </div>
+          </div>
+          <div class="dfoot">
+            <span>共 {{ healthTotal }} 个服务 · 近 1 小时</span>
+            <router-link to="/service">详情 →</router-link>
+          </div>
+        </div>
+      </div>
 
-    <!-- 实例列表 -->
-    <el-card shadow="never" class="panel-card" style="margin-top: var(--space-6); --tone-color: var(--accent)">
-      <template #header>网关实例</template>
-      <el-table :data="instances" v-loading="loading">
-        <el-table-column label="实例名" prop="name" min-width="150" />
-        <el-table-column label="地址" prop="baseUrl" min-width="220">
-          <template #default="{ row }"><span class="mono text-secondary">{{ row.baseUrl }}</span></template>
-        </el-table-column>
-        <el-table-column label="环境" width="100">
-          <template #default="{ row }">
-            <StatusBadge :text="row.envTag || '--'" :kind="envKind(row.envTag)" />
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">
-            <StatusBadge v-bind="statusBadge(row.status)" />
-          </template>
-        </el-table-column>
-        <el-table-column label="连续失败" width="96" align="right">
-          <template #default="{ row }">
-            <span v-if="row.consecutiveFailures" class="mono text-danger">{{ row.consecutiveFailures }}</span>
-            <span v-else class="mono text-tertiary">0</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="已生效服务清单" min-width="260" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span v-if="row.serviceList?.length" class="mono text-secondary" style="font-size: var(--text-xs)">
-              {{ row.serviceList.join(', ') }}
-            </span>
-            <span v-else class="text-tertiary" style="font-size: var(--text-sm)">--</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="最近错误" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span v-if="row.lastError" class="text-danger">{{ row.lastError }}</span>
-            <span v-else class="text-tertiary" style="font-size: var(--text-sm)">--</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="最近轮询" width="180">
-          <template #default="{ row }">
-            <span class="text-tertiary" style="font-size: var(--text-xs)">{{ timeText(row.lastSuccessTime) }}</span>
-          </template>
-        </el-table-column>
-        <template #empty>
-          <EmptyState v-if="!loading" title="未配置网关实例" desc="请在「系统管理 → 网关实例」中添加。" />
-        </template>
-      </el-table>
-    </el-card>
+      <div class="grid g13">
+        <div class="card">
+          <div class="ch">
+            <h2>服务 / 工具实时明细</h2>
+            <div class="r"><span>按调用量排序</span><span>{{ serviceRows.length }} 个服务</span></div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>服务</th>
+                <th style="text-align: right">调用量</th>
+                <th style="text-align: right">失败</th>
+                <th>成功率</th>
+                <th style="text-align: right">耗时 均/峰</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in serviceRows" :key="row.service" @click="goService(row)">
+                <td class="sname">{{ row.service }}</td>
+                <td class="num">{{ formatNumber(row.calls) }}</td>
+                <td class="num" :style="{ color: row.fail ? 'var(--danger-text)' : 'var(--c-dim)' }">{{ formatNumber(row.fail) }}</td>
+                <td>
+                  <div class="sbar">
+                    <div class="track"><i :class="sbarTone(row.successRate)" :style="{ width: `${Math.min(row.successRate, 100)}%` }"></i></div>
+                    <span>{{ percent(row.successRate) }}</span>
+                  </div>
+                </td>
+                <td class="num">{{ latencyText(row.avgLatencyMs) }} / {{ latencyText(row.maxLatencyMs) }}</td>
+              </tr>
+              <tr v-if="!serviceRows.length">
+                <td colspan="5"><div class="empty" style="border: 0">近 1 小时没有服务调用</div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="stack">
+          <div class="card">
+            <div class="ch"><h2>调用量 Top 工具</h2><div class="r"><span>近 1 小时</span></div></div>
+            <div v-for="t in callsTop" :key="t.full" class="tt">
+              <span class="n" :title="t.full">{{ t.name }}</span>
+              <span class="v">{{ abbrNumber(t.total) }}</span>
+              <div class="tr"><i :style="{ width: `${t.pct}%` }"></i></div>
+            </div>
+            <div v-if="!callsTop.length" class="empty" style="margin: 10px 15px 12px">暂无调用</div>
+          </div>
+          <div class="card">
+            <div class="ch"><h2>最近错误</h2><div class="r"><span>按失败数排序</span></div></div>
+            <div class="err">
+              <div v-for="e in errorRows" :key="e.service" class="erow">
+                <div class="t"><b>{{ e.service }}</b><em>{{ e.failCount }} 次</em></div>
+                <div class="m" :title="e.lastError">{{ e.lastError || '调用失败' }}</div>
+              </div>
+              <div v-if="!errorRows.length" class="empty" style="border: 0; margin-top: 6px">近 1 小时没有调用失败</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="inst">
+        <div class="inst-row">
+          <span class="it">网关实例 · {{ instancesOnline }} / {{ instancesTotal }} 在线</span>
+          <span v-for="i in instanceList" :key="i.id" class="ic">
+            <i :class="i.status === 'ONLINE' ? 'ok' : 'bad'"></i>{{ i.name }} · {{ i.baseUrl }}
+            <template v-if="i.status !== 'ONLINE'"> · {{ i.lastError || '不可达' }}</template>
+          </span>
+          <span class="ic" style="margin-left: auto"><router-link to="/system/instance">实例详情 →</router-link></span>
+        </div>
+      </div>
     </template>
   </div>
 </template>
-
 <style scoped>
-/* ===== 状态提示条：只在异常时出现，一行收口（整块红色面板留给真故障） ===== */
-.status-note {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-4);
-  padding: 9px var(--space-4);
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border-default);
-  background: var(--bg-elevated);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
+/* 同排卡片等高：内容少的一侧不再提前收尾，避免右侧/左侧露出画布背景的空白 */
+.grid {
+  align-items: stretch;
 }
-.status-note.is-warn {
-  border-color: color-mix(in oklch, var(--warning) 34%, var(--border-default));
-}
-.status-note.is-bad {
-  border-color: color-mix(in oklch, var(--danger) 34%, var(--border-default));
-}
-.status-note-icon {
-  flex: 0 0 auto;
-  font-size: 15px;
-}
-.is-warn .status-note-icon {
-  color: var(--warning-text);
-}
-.is-bad .status-note-icon {
-  color: var(--danger-text);
-}
-.status-note-title {
-  flex: 0 0 auto;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.status-note-items {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.status-note-link {
-  flex: 0 0 auto;
-  margin-left: auto;
-  font-size: var(--text-xs);
-  color: var(--accent-text);
-  text-decoration: none;
-}
-.status-note-link:hover {
-  text-decoration: underline;
-}
-
-/* ===== 指标带：3 主 + 3 次，发丝线分组，主次靠字号拉开 ===== */
-.stat-band {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-6);
-  align-items: center;
-  margin-bottom: var(--space-6);
-  padding: var(--space-5) var(--space-6);
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border-default);
-  background: var(--bg-elevated);
-}
-.stat-primary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-5);
-  min-width: 0;
-}
-.stat-cell {
+/* 等高后让卡片内部的「可伸缩区」吃掉多余高度，内容不被顶到上沿 */
+.grid > .card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  min-width: 0;
 }
-/* 三个主指标之间立发丝竖线：从"三个孤立的数字"变成"一块仪表读板" */
-.stat-cell + .stat-cell {
-  padding-left: var(--space-5);
-  border-left: 1px solid var(--border-default);
+.grid > .card > .donut {
+  flex: 1;
 }
-.stat-of {
-  margin-left: 1px;
-  font-size: 15px;
-  font-style: normal;
-  font-weight: 500;
-  color: var(--text-tertiary);
-}
-/* 次级元信息：三行之间给足行距，标签用 12px 灰、数值用 13px 深，
- * 让"服务 / 工具 / 累计调用"读成一张小表，而不是三行贴在一起的字 */
-.stat-secondary {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 156px;
-  padding-left: var(--space-5);
-  border-left: 1px solid var(--border-default);
-}
-.meta-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-.meta-label {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-.meta-value {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--text-primary);
+/* 右侧两卡堆叠：末卡吃掉剩余高度，表格变长时底边仍与左卡齐平 */
+.grid > .stack > .card:last-child {
+  flex: 1;
+  min-height: 0;
 }
 
-/* ===== 空库态：四步上手清单 + 可复制配置 ===== */
+.console .chart-wrap .chart-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--c-dim);
+}
+
 .onboard {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  gap: var(--space-6);
-  margin-bottom: var(--space-6);
-}
-.onboard-main,
-.onboard-side {
-  padding: var(--space-6);
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border-default);
-  background: var(--bg-elevated);
-}
-.onboard-head {
-  margin-bottom: var(--space-4);
-}
-.onboard-title {
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.onboard-sub {
-  margin: 6px 0 0;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-.onboard-progress {
-  height: 4px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  overflow: hidden;
-}
-.onboard-progress-bar {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--accent);
-  transition: width var(--duration-page) var(--ease-out-expo);
-}
-.onboard-count {
-  margin: 8px 0 var(--space-4);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-.onboard-steps {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
   list-style: none;
+  margin: 0;
+  padding: 4px 15px 10px;
 }
-.onboard-step {
+.onboard li {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-4) 0;
-  border-top: 1px solid var(--border-default);
+  gap: 11px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--c-soft);
 }
-.onboard-step:first-child {
-  padding-top: 0;
-  border-top: 0;
+.onboard li:last-child {
+  border-bottom: 0;
 }
-.step-index {
+.onboard .ix {
+  width: 20px;
+  height: 20px;
   flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
+  border: 1px solid var(--c-line);
   border-radius: 50%;
-  border: 1px solid var(--border-default);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--text-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--c-muted);
 }
-.onboard-step.done .step-index {
-  border-color: transparent;
-  background: color-mix(in oklch, var(--success) 16%, transparent);
-  color: var(--success-text);
+.onboard li.done .ix {
+  border-color: color-mix(in oklab, var(--success) 45%, transparent);
+  color: var(--success);
+  background: color-mix(in oklab, var(--success) 12%, transparent);
 }
-.step-body {
-  flex: 1 1 auto;
+.onboard .obody {
+  flex: 1;
   min-width: 0;
 }
-.step-title {
+.onboard .ot {
   margin: 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--text-primary);
+  font-size: 12px;
+  color: var(--c-text);
 }
-.step-desc {
+.onboard .od {
   margin: 3px 0 0;
-  font-size: var(--text-xs);
+  font-size: 10.5px;
+  color: var(--c-dim);
   line-height: 1.5;
-  color: var(--text-tertiary);
 }
-.step-action {
-  flex: 0 0 auto;
-  align-self: center;
-  font-size: var(--text-xs);
+.onboard li a {
+  font-size: 10.5px;
   color: var(--accent-text);
   text-decoration: none;
-}
-.onboard-step.done .step-action {
-  color: var(--text-tertiary);
-}
-.step-action:hover {
-  text-decoration: underline;
-}
-.side-title {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.side-desc {
-  margin: 6px 0 var(--space-3);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-  color: var(--text-tertiary);
-}
-.side-code {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3);
-  border-radius: var(--radius-control);
-  background: var(--bg-subtle);
-  font-size: var(--text-xs);
-  line-height: 1.6;
-  color: var(--text-secondary);
-  overflow-x: auto;
-  white-space: pre;
-}
-
-/* ===== 图表卡头部：标题组 + 成功率 KPI（原第二条 Y 轴） ===== */
-.card-title-group {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-  min-width: 0;
-}
-.card-title {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.chart-kpi {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.kpi-label {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-.kpi-value {
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.kpi-spark {
-  color: var(--accent-text);
-  opacity: 0.85;
-}
-
-/* ===== 已配置但零流量：一条"下一步"，代替整排空图表卡 ===== */
-.idle-panel {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-6);
-  margin-bottom: var(--space-6);
-  padding: var(--space-5) var(--space-6);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  /* 左缘一道品牌色：整页唯一的彩色锚点，指向"下一步" */
-  border-left: 2px solid var(--accent);
-  border-radius: var(--radius-card);
-}
-.idle-lead {
-  min-width: 0;
-}
-.idle-eyebrow {
-  margin: 0 0 4px;
-  font-size: var(--text-xs);
-  letter-spacing: 0.02em;
-  color: var(--text-tertiary);
-}
-.idle-title {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.idle-desc {
-  margin: 6px 0 0;
-  max-width: 62ch;
-  font-size: var(--text-sm);
-  line-height: 1.65;
-  color: var(--text-secondary);
-}
-.idle-actions {
-  display: flex;
   flex: 0 0 auto;
-  gap: var(--space-3);
 }
-.header-switches {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-4);
-}
-.header-switches :deep(.el-switch__label) {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-/* 指标文字：标签 12px 中级灰，数值 28px 等宽数字，副文案只在有信息时出现 */
-.stat-label {
-  font-size: var(--text-xs);
-  line-height: 1.2;
-  letter-spacing: 0.02em;
-  color: var(--text-tertiary);
-}
-.stat-value {
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.05;
-  letter-spacing: -0.015em;
-  font-feature-settings: 'tnum';
-  color: var(--text-primary);
-}
-.stat-value.is-danger {
-  color: var(--danger-text);
-}
-.stat-value.is-warning {
-  color: var(--warning-text);
-}
-.stat-sub {
-  font-size: var(--text-xs);
-  line-height: 1.4;
-  color: var(--text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.stat-sub.is-danger {
-  color: var(--danger-text);
-}
-.sk-line {
-  border-radius: var(--radius-control);
-  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-canvas) 50%, var(--bg-subtle) 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.4s linear infinite;
-}
-.sk-chart {
-  height: 22px;
-  margin-top: var(--space-8);
-}
-/* 窄屏：指标带的次级信息换行成横排，上手清单改单列 */
-@media (max-width: 1024px) {
-  .stat-band {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: stretch;
-  }
-  .stat-secondary {
-    flex-direction: row;
-    gap: var(--space-6);
-    padding: var(--space-4) 0 0;
-    border-top: 1px solid var(--border-default);
-    border-left: 0;
-  }
-  .meta-row {
-    flex: 1 1 0;
-  }
-  .onboard {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-@media (max-width: 720px) {
-  .stat-primary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-4);
-  }
-  /* 第 3 格换行到行首，去掉会悬在左边缘的竖线 */
-  .stat-primary .stat-cell:nth-child(3) {
-    padding-left: 0;
-    border-left: 0;
-  }
-  /* 极窄时提示条只留结论，病灶明细让位给"查看实例" */
-  .status-note-items {
-    display: none;
-  }
-  .idle-panel {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .idle-actions {
-    flex-wrap: wrap;
-  }
-}
-@keyframes shimmer {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: -100% 0;
-  }
-}
-
-/* ===== 图表区：通栏主视觉 + 三列榜单 ===== */
-.hero-card {
-  margin-bottom: var(--space-6);
-}
-.chart-grid {
-  display: grid;
-  gap: var(--space-6);
-  margin-bottom: var(--space-6);
-}
-/* 3 张时环图窄一档；缺项时改等分，不留空格子 */
-.chart-grid.cols-3 {
-  grid-template-columns: 5fr 6fr 6fr;
-}
-.chart-grid.cols-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.chart-grid.cols-1 {
-  grid-template-columns: minmax(0, 1fr);
-}
-/* ===== 卡片 hover：边框轻微染色 + 阴影加深（--tone-color 由模板 inline 指定，默认品牌靛） ===== */
-.chart-card,
-.panel-card {
-  --tone-color: var(--accent);
-  --el-card-border-color: var(--border-default);
-  transition:
-    border-color var(--duration-hover) var(--ease-out-expo),
-    box-shadow var(--duration-hover) var(--ease-out-expo);
-}
-.chart-card:hover,
-.panel-card:hover {
-  --el-card-border-color: color-mix(in oklch, var(--tone-color) 35%, var(--border-default));
-}
-/* 环图中心总计数（pointer-events 穿透保留 hover tooltip） */
-.donut-center {
-  position: absolute;
-  left: 50%;
-  top: 42%;
-  transform: translate(-50%, -50%);
-  text-align: center;
-  pointer-events: none;
-}
-.donut-num {
-  margin: 0;
-  font-size: 30px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: var(--text-primary);
-  font-feature-settings: 'tnum';
-}
-/* 环心数字随环的情绪上色：异常红、告警黄，正常态保持中性（不抢视觉） */
-.donut-num.is-danger {
-  color: var(--danger-text);
-}
-.donut-num.is-warning {
-  color: var(--warning-text);
-}
-.donut-label {
-  margin: 2px 0 0;
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-.chart-wrap {
-  position: relative;
-  /* 空态覆盖层是 absolute，容器塌成 0 高就会什么都看不到 */
-  min-height: 200px;
-}
-.chart {
-  height: 280px;
-}
-.chart-lg {
-  height: 200px;
-}
-/* 稀疏数据的文字降级：盖在淡出的图表上，保持卡片高度不塌 */
-.chart.is-dimmed {
-  opacity: 0;
-  pointer-events: none;
-}
-.chart-note {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  text-align: center;
-}
-.note-title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-.note-desc {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-.chart-sm {
-  height: 220px;
-}
-/* 骨架覆盖在常驻图表容器上（useChart onMounted 需要容器存在） */
-.chart-mask {
-  position: absolute;
-  inset: 0;
-  padding: 0 var(--space-4);
-  background: var(--bg-elevated);
-}
-.card-header-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.card-hint {
-  font-size: var(--text-xs);
-  font-weight: 400;
-  color: var(--text-tertiary);
-}
-/* ===== 刷新状态 chip：轮询中绿点脉冲，暂停时置灰 ===== */
-/* 刷新状态不再是第三个"色块"：去掉药片底色，退成刷新按钮左侧的一行旁注，
- * 让"17:22 · 刷新 · 自动"在视觉上读成一条控制线而不是三件并排的东西 */
-.refresh-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  white-space: nowrap;
-}
-.refresh-chip .mono {
-  font-size: var(--text-xs);
-}
-.chip-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--success);
-  animation: chip-pulse 2.4s var(--ease-out-expo) infinite;
-}
-.refresh-chip.paused .chip-dot {
-  background: var(--text-tertiary);
-  animation: none;
-}
-@keyframes chip-pulse {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in oklch, var(--success) 40%, transparent);
-  }
-  70%,
-  100% {
-    box-shadow: 0 0 0 6px transparent;
-  }
-}
-
-/* ===== 错误告警列表：左红轨 + 浅红底，空态用对勾绿点 ===== */
-/* 明细/错误两卡：弹性区负责吸收两侧内容的高度差，右卡不再用硬 min-height 撑高（消除左卡表格下方悬空） */
-.table-grid .panel-card :deep(.el-card__body) {
-  display: flex;
-  flex-direction: column;
-}
-.alert-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0; /* 允许按 max-height（左表实测高）封顶收缩 */
-}
-.alert-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0; /* 超出封顶高度时在列表内部滚动 */
-  overflow-y: auto;
-}
-/* 每条错误是一行"病灶"，不是一张红色告警卡：
- * 浅红底 + 红边框堆起来会把一张普通列表变成一面红旗，信息密度反而很低。 */
-.alert-item {
-  position: relative;
-  padding: var(--space-3) 0 var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border-default);
-}
-.alert-item:last-child {
-  border-bottom: 0;
-  padding-bottom: 0;
-}
-.alert-item::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 17px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--danger);
-}
-.alert-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--space-3);
-}
-.alert-service {
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.alert-count {
-  font-size: var(--text-xs);
-  color: var(--danger-text);
-  white-space: nowrap;
-}
-.alert-msg {
-  margin: 4px 0 0;
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.alert-ok {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  flex: 1; /* 吸收卡片剩余高度，"全部正常"垂直居中 */
-  min-height: 72px;
-  font-size: var(--text-sm);
-  color: var(--text-tertiary);
-}
-.ok-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--success);
-}
-
-.table-grid {
-  display: grid;
-  grid-template-columns: 55fr 45fr;
-  gap: var(--space-6);
-  /* 两卡等高（默认 stretch）；左表自然贴内容，右卡由 JS 实测左表高度封顶、超出内部滚动 */
-}
-/* 明细表数字列不换行（scoped 需穿透进 el-table 内部） */
-.table-grid :deep(.el-table .cell) {
-  white-space: nowrap;
-}
-
-/* ===== 响应式：设计区间下限附近改为单列堆叠 ===== */
-@media (max-width: 1200px) {
-  .chart-grid.three,
-  .table-grid {
-    grid-template-columns: 1fr;
-  }
+.onboard li.done a {
+  color: var(--c-dim);
 }
 </style>
+

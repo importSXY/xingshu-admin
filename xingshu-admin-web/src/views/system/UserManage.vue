@@ -5,13 +5,8 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Search } from '@/components/icons'
 import { systemApi } from '@/api/system'
 import { useAuthStore } from '@/stores/auth'
-import { useTableHeight } from '@/composables/tableHeight'
-import PageHeader from '@/components/PageHeader.vue'
-import EmptyState from '@/components/EmptyState.vue'
-import StatusBadge from '@/components/StatusBadge.vue'
 import { display, timeText } from '@/utils/format'
 import type { RoleCode, UserInfo } from '@/types'
 
@@ -23,10 +18,9 @@ const loading = ref(true)
 const rows = ref<UserInfo[]>([])
 const keyword = ref('')
 const loadError = ref('')
-const { headRef, tableHeight } = useTableHeight() // 有分页控件，用默认预留 96
 
 const ROLE_LABEL: Record<RoleCode, string> = { admin: '管理员', developer: '研发', viewer: '只读' }
-const ROLE_TAG: Record<RoleCode, string> = { admin: 'danger', developer: 'primary', viewer: 'info' }
+const ROLE_LIST = Object.keys(ROLE_LABEL) as RoleCode[]
 
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
@@ -34,13 +28,14 @@ const filtered = computed(() => {
   return rows.value.filter((u) => `${u.name} ${u.email} ${u.department ?? ''}`.toLowerCase().includes(kw))
 })
 
-/* ---- 前端分页（全量拉取 + 本地过滤，分页在过滤结果上切片） ---- */
+const adminCount = computed(() => rows.value.filter((u) => primaryRole(u) === 'admin').length)
+const disabledCount = computed(() => rows.value.filter((u) => u.status === 'DISABLED').length)
+
+/* ---- 前端分页 ---- */
 const pageNo = ref(1)
 const pageSize = ref(20)
-const paged = computed(() =>
-  filtered.value.slice((pageNo.value - 1) * pageSize.value, pageNo.value * pageSize.value)
-)
-/* 过滤条件变化回到第 1 页；数据减少时收拢到合法页码 */
+const paged = computed(() => filtered.value.slice((pageNo.value - 1) * pageSize.value, pageNo.value * pageSize.value))
+const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
 watch(keyword, () => (pageNo.value = 1))
 watch(filtered, (list) => {
   const max = Math.max(1, Math.ceil(list.length / pageSize.value))
@@ -64,7 +59,7 @@ onMounted(load)
 
 async function changeRole(row: UserInfo, role: RoleCode) {
   const from = primaryRole(row)
-  // 角色即权限边界：调整前二次确认，涉及管理员时强化提示
+  if (role === from) return
   try {
     await ElMessageBox.confirm(
       role === 'admin'
@@ -80,17 +75,14 @@ async function changeRole(row: UserInfo, role: RoleCode) {
       }
     )
   } catch {
-    // 取消：角色下拉为受控模式（:model-value 单向绑定），界面保持原值
     return
   }
   try {
     await systemApi.updateRole(row.id, [role])
-    // 更新 roles 数组
     row.roles = [role]
     row.role = role
     ElMessage.success(`已将 ${row.name} 调整为「${ROLE_LABEL[role]}」`)
   } catch {
-    /* 拦截器已提示；还原 UI */
     load()
   }
 }
@@ -181,84 +173,111 @@ async function resetPassword(row: UserInfo) {
 </script>
 
 <template>
-  <div class="page">
-    <div ref="headRef" class="sticky-head">
-      <PageHeader
-        title="用户管理"
-        desc="首次 SSO 登录自动建档（默认只读）；本地账号模式可由管理员开号，此处调整角色"
-      />
-
-      <div class="page-filter">
-        <el-input v-model="keyword" placeholder="姓名 / 邮箱 / 部门" :prefix-icon="Search" clearable style="width: 260px" />
-        <el-button v-if="isLocal" type="primary" style="margin-left: auto" @click="openCreate">新建用户</el-button>
+  <div class="console">
+    <div class="head">
+      <div>
+        <h1>用户管理</h1>
+        <div class="sub">首次 SSO 登录自动建档（默认只读）；本地账号模式可由管理员开号，此处调整角色</div>
+      </div>
+      <div class="acts">
+        <input v-model="keyword" class="inp" placeholder="搜索姓名 / 邮箱 / 部门" style="width: 200px" />
+        <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '刷新' }}</button>
+        <button v-if="isLocal" v-perm="'admin'" class="btn pri" type="button" @click="openCreate">新建用户</button>
       </div>
     </div>
 
-    <el-alert
-      v-if="loadError"
-      type="error"
-      :closable="false"
-      show-icon
-      :title="loadError"
-      style="margin-bottom: var(--space-4)"
-    >
-      <template #default>
-        <el-button size="small" @click="load">重试</el-button>
-      </template>
-    </el-alert>
+    <div v-if="loadError" class="alert">
+      <span class="d"></span>
+      <b>{{ loadError }}</b>
+      <em>确认管理服务可访问后重试</em>
+      <button class="btn" type="button" @click="load">重试</button>
+    </div>
 
-    <!-- max-height 封顶：行少时高度随内容收缩，分页栏跟在表格下方 -->
-    <el-table v-loading="loading" :data="paged" :max-height="tableHeight">
-      <el-table-column label="姓名" prop="name" min-width="120" />
-      <el-table-column label="邮箱" prop="email" min-width="220" show-overflow-tooltip>
-        <template #default="{ row }"><span class="mono text-secondary">{{ row.email }}</span></template>
-      </el-table-column>
-      <el-table-column label="部门" prop="department" min-width="160">
-        <template #default="{ row }">{{ display(row.department) }}</template>
-      </el-table-column>
-      <el-table-column label="角色" width="160">
-        <template #default="{ row }">
-          <el-select
-            :model-value="primaryRole(row)"
-            size="small"
-            style="width: 120px"
-            @update:model-value="(v: string) => changeRole(row, v as RoleCode)"
-          >
-            <el-option v-for="(label, code) in ROLE_LABEL" :key="code" :label="label" :value="code" />
-          </el-select>
-        </template>
-      </el-table-column>
-      <el-table-column label="状态" width="100">
-        <template #default="{ row }">
-          <StatusBadge
-            :kind="row.status === 'DISABLED' ? 'neutral-outline' : 'success'"
-            :text="row.status === 'DISABLED' ? '已禁用' : '正常'"
-          />
-        </template>
-      </el-table-column>
-      <el-table-column label="最近登录" min-width="200" show-overflow-tooltip>
-        <template #default="{ row }">{{ timeText(row.lastLoginAt) }}</template>
-      </el-table-column>
-      <el-table-column v-if="isLocal" label="操作" width="120" fixed="right">
-        <template #default="{ row }">
-          <el-button link type="primary" size="small" @click="resetPassword(row)">重置密码</el-button>
-        </template>
-      </el-table-column>
-      <template #empty>
-        <EmptyState v-if="!loading && !loadError" title="暂无用户" desc="本地账号模式可点击右上角「新建用户」；SSO 模式用户首次登录后自动出现。" />
-      </template>
-    </el-table>
+    <div class="metrics">
+      <div class="metric">
+        <div class="lb">用户<span>全部</span></div>
+        <div class="val">{{ rows.length }}<small>人</small></div>
+        <div class="ft">{{ auth.mode === 'local' ? '本地账号模式' : 'SSO 自动建档' }}</div>
+      </div>
+      <div class="metric">
+        <div class="lb">管理员<span>admin</span></div>
+        <div class="val">{{ adminCount }}<small>人</small></div>
+        <div class="ft">{{ adminCount ? '可管理用户 / 实例 / 全部服务' : '尚无管理员，权限可能无人可授' }}</div>
+      </div>
+      <div class="metric">
+        <div class="lb">已禁用<span>账号</span></div>
+        <div class="val">{{ disabledCount }}<small>人</small></div>
+        <div class="ft">{{ disabledCount ? '禁用后无法登录，令牌立即失效' : '无禁用账号' }}</div>
+      </div>
+    </div>
 
-    <el-pagination
-      v-model:current-page="pageNo"
-      v-model:page-size="pageSize"
-      :total="filtered.length"
-      :page-sizes="[10, 20, 50, 100]"
-      layout="total, sizes, prev, pager, next"
-      background
-      style="margin-top: var(--space-4); justify-content: flex-end"
-      @size-change="pageNo = 1"
-    />
+    <div class="card">
+      <div class="ch pad">
+        <h2>账号列表</h2>
+        <span class="hint">角色即权限边界 · 调整需二次确认</span>
+        <div class="r">
+          <span>{{ filtered.length }} 条</span>
+          <button v-if="isLocal" v-perm="'admin'" class="btn sm" type="button" @click="openCreate">新建用户</button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>姓名</th>
+            <th>邮箱</th>
+            <th>部门</th>
+            <th>角色</th>
+            <th>状态</th>
+            <th>最近登录</th>
+            <th v-if="isLocal">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in paged" :key="row.id">
+            <td class="sname">{{ display(row.name) }}</td>
+            <td class="mono dim">{{ row.email }}</td>
+            <td class="dim">{{ display(row.department) }}</td>
+            <td>
+              <select
+                v-perm="'admin'"
+                class="inp"
+                style="width: 104px; height: 24px; font-size: 11px"
+                :value="primaryRole(row)"
+                @change="changeRole(row, ($event.target as HTMLSelectElement).value as RoleCode)"
+              >
+                <option v-for="r in ROLE_LIST" :key="r" :value="r">{{ ROLE_LABEL[r] }}</option>
+              </select>
+            </td>
+            <td>
+              <span class="st" :class="row.status === 'DISABLED' ? 'dim' : 'ok'">
+                <i></i>{{ row.status === 'DISABLED' ? '已禁用' : '正常' }}
+              </span>
+            </td>
+            <td class="dim">{{ timeText(row.lastLoginAt) }}</td>
+            <td v-if="isLocal">
+              <div class="row-act txt">
+                <button v-perm="'admin'" type="button" @click="resetPassword(row)">重置密码</button>
+              </div>
+            </td>
+          </tr>
+          <tr v-if="loading && !rows.length">
+            <td :colspan="isLocal ? 7 : 6"><div class="empty">正在读取用户列表…</div></td>
+          </tr>
+          <tr v-else-if="!paged.length">
+            <td :colspan="isLocal ? 7 : 6">
+              <div class="empty">
+                {{ loadError ? '读取失败' : '暂无用户 · SSO 模式用户首次登录后自动出现' }}
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="pager">
+        <span>第 {{ pageNo }} / {{ totalPages }} 页 · 共 {{ filtered.length }} 人</span>
+        <button class="btn sm" type="button" :disabled="pageNo <= 1" @click="pageNo--">上一页</button>
+        <button class="btn sm" type="button" :disabled="pageNo >= totalPages" @click="pageNo++">下一页</button>
+      </div>
+    </div>
 
     <el-dialog v-model="createVisible" title="新建用户" width="460px">
       <el-form ref="createFormRef" :model="createForm" :rules="createRules" label-width="88px">
@@ -272,8 +291,13 @@ async function resetPassword(row: UserInfo) {
           <el-input v-model="createForm.email" placeholder="也支持用邮箱登录" autocomplete="off" />
         </el-form-item>
         <el-form-item label="初始密码" prop="password">
-          <el-input v-model="createForm.password" type="password" show-password autocomplete="new-password"
-                    placeholder="6-64 位，创建后请通知本人修改" />
+          <el-input
+            v-model="createForm.password"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            placeholder="6-64 位，创建后请通知本人修改"
+          />
         </el-form-item>
         <el-form-item label="角色" prop="role">
           <el-select v-model="createForm.role" style="width: 100%">
@@ -288,10 +312,3 @@ async function resetPassword(row: UserInfo) {
     </el-dialog>
   </div>
 </template>
-
-<style scoped>
-/* 单元格一律单行省略，行高整齐（同其他列表页） */
-.page :deep(.el-table .cell) {
-  white-space: nowrap;
-}
-</style>

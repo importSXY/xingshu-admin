@@ -8,7 +8,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { serviceApi } from '@/api/service'
-import PageHeader from '@/components/PageHeader.vue'
 import { versionText } from '@/utils/format'
 import type { EndpointType, NamingInstance, NamingInstanceStatus } from '@/types'
 
@@ -345,17 +344,56 @@ const endpointSummary = computed(() =>
 </script>
 
 <template>
-  <div class="page" v-loading="loading">
-    <PageHeader :title="isEdit ? `编辑服务 · ${serviceName}` : '创建 MCP 服务'" desc="发布 = 写入 Nacos 新版本；上线 = 进入网关服务清单" />
+  <div class="console" v-loading="loading">
+    <div class="head">
+      <div>
+        <div class="crumb-line" style="font-family: var(--font-mono); font-size: 10px; color: var(--c-dim)">
+          <a style="cursor: pointer" @click="router.push('/service')">服务管理</a> /
+          <a v-if="isEdit" style="cursor: pointer" @click="router.push(`/service/${encodeURIComponent(serviceName)}`)">
+            {{ serviceName }}
+          </a>
+          <span v-else>新建</span>
+        </div>
+        <h1>{{ isEdit ? `编辑服务 · ${serviceName}` : '创建 MCP 服务' }}</h1>
+        <div class="sub">发布 = 写入 Nacos 新版本；上线 = 进入网关服务清单</div>
+      </div>
+      <div class="acts">
+        <button class="btn" type="button" @click="router.back()">返回</button>
+      </div>
+    </div>
 
-    <el-steps :active="step - 1" align-center finish-status="success" class="steps">
-      <el-step title="基本信息" />
-      <el-step title="端点绑定" />
-      <el-step title="确认提交" />
-    </el-steps>
+    <div class="card" style="padding: 14px 16px">
+      <div class="steps" style="border: 0; padding: 0">
+        <div class="step" :class="{ done: step > 1, cur: step === 1 }">
+          <div class="sdot">1</div>
+          <div>
+            <div class="b">基本信息</div>
+            <div class="d">服务名 / 描述 / 协议类型 / 版本</div>
+          </div>
+        </div>
+        <div class="step" :class="{ done: step > 2, cur: step === 2 }">
+          <div class="sdot">2</div>
+          <div>
+            <div class="b">端点绑定</div>
+            <div class="d">REF 命名服务或 DIRECT 直连</div>
+          </div>
+        </div>
+        <div class="step" :class="{ cur: step === 3 }">
+          <div class="sdot">3</div>
+          <div>
+            <div class="b">确认提交</div>
+            <div class="d">核对后写入 Nacos 新版本</div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- ① 基本信息 -->
-    <div v-show="step === 1" class="step-body">
+    <div v-show="step === 1" class="card step-body" style="padding: 18px 20px">
+      <div class="ch" style="padding: 0 0 10px; border: 0">
+        <h2>基本信息</h2>
+        <span class="hint">服务名创建后不可修改</span>
+      </div>
       <el-form label-width="110px" style="max-width: 640px">
         <el-form-item label="服务名称" required>
           <el-input v-model="form.name" :disabled="isEdit" placeholder="order-mcp" />
@@ -403,7 +441,11 @@ const endpointSummary = computed(() =>
     </div>
 
     <!-- ② 端点绑定 -->
-    <div v-show="step === 2" class="step-body">
+    <div v-show="step === 2" class="card step-body" style="padding: 18px 20px">
+      <div class="ch" style="padding: 0 0 10px; border: 0">
+        <h2>端点绑定</h2>
+        <span class="hint">REF 走 Nacos 命名服务，DIRECT 仅调试</span>
+      </div>
       <el-form label-width="110px" style="max-width: 720px">
         <!-- 远程服务配置（对齐 Nacos 控制台：HTTP 转 MCP + 传输协议 + 导出路径） -->
         <el-form-item label="HTTP 转 MCP">
@@ -460,14 +502,11 @@ const endpointSummary = computed(() =>
           </el-form-item>
           <el-form-item label="后端实例" :required="isNewNamingService">
             <div class="instance-editor" v-loading="instancesLoading">
-              <el-alert
-                v-if="isNewNamingService"
-                type="info"
-                :closable="false"
-                show-icon
-                title="将自动创建该命名服务并注册以下实例（持久实例，不依赖心跳上报）"
-                style="margin-bottom: var(--space-2)"
-              />
+              <div v-if="isNewNamingService" class="alert info" style="margin-bottom: 10px">
+                <span class="d"></span>
+                <b>将自动创建该命名服务并注册以下实例</b>
+                <em>持久实例，不依赖心跳上报</em>
+              </div>
               <div v-if="existingInstances.length" class="existing-instances">
                 <span class="existing-label">当前实例：</span>
                 <el-tag
@@ -498,7 +537,11 @@ const endpointSummary = computed(() =>
         </template>
 
         <template v-else>
-          <el-alert type="warning" :closable="false" show-icon title="DIRECT 端点仅用于调试，不进入生产流量" style="margin-bottom: var(--space-4)" />
+          <div class="alert" style="margin-bottom: 12px">
+            <span class="d"></span>
+            <b>DIRECT 端点仅用于调试</b>
+            <em>不进入生产流量，正式接入请使用 REF</em>
+          </div>
           <el-form-item label="地址" required>
             <el-input v-model="endpoint.address" placeholder="10.0.0.1 / host.example.com" class="mono-input" />
           </el-form-item>
@@ -510,46 +553,56 @@ const endpointSummary = computed(() =>
     </div>
 
     <!-- ③ 确认提交 -->
-    <div v-show="step === 3" class="step-body">
-      <el-descriptions :column="1" border style="max-width: 720px">
-        <el-descriptions-item label="服务名称"><span class="mono">{{ form.name }}</span></el-descriptions-item>
-        <el-descriptions-item label="描述">{{ form.description }}</el-descriptions-item>
-        <el-descriptions-item label="协议类型">
-          {{ form.frontProtocol === 'mcp-sse' ? 'SSE（MCP-SSE）' : 'Streamable（MCP-Streamable）' }}
-        </el-descriptions-item>
-        <el-descriptions-item label="传输协议">
-          {{ endpoint.transportProtocol.toUpperCase() }}<template v-if="endpoint.exportPath"> · 导出路径 {{ endpoint.exportPath }}</template>
-        </el-descriptions-item>
-        <el-descriptions-item label="版本号"><span class="mono">{{ form.version }}</span></el-descriptions-item>
-        <el-descriptions-item label="负责人">{{ form.owner || '--' }}</el-descriptions-item>
-        <el-descriptions-item label="网关分组">
-          <span class="mono">{{ form.serverGroup.trim() || 'default' }}</span>
-          <span class="form-tip" style="margin-left: var(--space-2)">
-            客户端端点 <span class="mono">{{ form.serverGroup.trim() && form.serverGroup.trim() !== 'default' ? `/mcp/${form.serverGroup.trim()}` : '/mcp' }}</span>
-          </span>
-        </el-descriptions-item>
-        <el-descriptions-item label="端点"><span class="mono">{{ endpointSummary }}</span></el-descriptions-item>
-      </el-descriptions>
+    <div v-show="step === 3" class="card step-body" style="padding: 18px 20px">
+      <div class="ch" style="padding: 0 0 6px; border: 0">
+        <h2>确认提交</h2>
+        <span class="hint">提交后写入 Nacos，需等待网关生效</span>
+      </div>
+      <div class="kv"><span>服务名称</span><b>{{ form.name }}</b></div>
+      <div class="kv"><span>描述</span><b class="wrap">{{ form.description || '--' }}</b></div>
+      <div class="kv">
+        <span>协议类型</span>
+        <b>{{ form.frontProtocol === 'mcp-sse' ? 'SSE（MCP-SSE）' : 'Streamable（MCP-Streamable）' }}</b>
+      </div>
+      <div class="kv">
+        <span>传输协议</span>
+        <b>
+          {{ endpoint.transportProtocol.toUpperCase() }}
+          <template v-if="endpoint.exportPath"> · 导出路径 {{ endpoint.exportPath }}</template>
+        </b>
+      </div>
+      <div class="kv"><span>版本号</span><b>v{{ form.version }}</b></div>
+      <div class="kv"><span>负责人</span><b>{{ form.owner || '--' }}</b></div>
+      <div class="kv">
+        <span>网关分组</span>
+        <b>{{ form.serverGroup.trim() || 'default' }}</b>
+      </div>
+      <div class="kv">
+        <span>客户端端点</span>
+        <b>{{ form.serverGroup.trim() && form.serverGroup.trim() !== 'default' ? `/mcp/${form.serverGroup.trim()}` : '/mcp' }}</b>
+      </div>
+      <div class="kv"><span>端点</span><b class="wrap">{{ endpointSummary }}</b></div>
     </div>
 
-    <div class="step-footer">
-      <el-button v-if="step > 1" @click="step -= 1">上一步</el-button>
-      <el-button v-if="step < 3" type="primary" @click="next">下一步</el-button>
-      <el-button v-else type="primary" :loading="saving" @click="submit">
-        {{ isEdit ? '保存修改' : '创建服务' }}
-      </el-button>
+    <div class="card">
+      <div class="ok-line" style="border-top: 0">
+        <span class="dim" style="font-size: 11px">
+          第 {{ step }} / 3 步 · {{ isEdit ? '保存后立即发布新版本' : '创建后可继续添加工具' }}
+        </span>
+        <button v-if="step > 1" class="btn" type="button" @click="step -= 1">上一步</button>
+        <button v-if="step < 3" class="btn pri" type="button" @click="next">下一步</button>
+        <button v-else class="btn pri" type="button" :disabled="saving" @click="submit">
+          {{ saving ? '提交中…' : isEdit ? '保存修改' : '创建服务' }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.steps {
-  max-width: 720px;
-  margin: 0 auto var(--space-8);
-}
 .step-body {
-  max-width: 720px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
 }
 .instance-editor {
   width: 100%;

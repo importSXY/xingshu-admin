@@ -32,11 +32,17 @@ http.interceptors.response.use(
     if (body.code === 0) {
       return resp
     }
-    const err = new BizError(body.code, body.message || '请求失败')
+    const silent = (resp.config as SilentConfig)?.silent
+    const err = new BizError(body.code, body.message || '请求失败', silent)
     return Promise.reject(err)
   },
   async (error: AxiosError<ApiResponse>) => {
     const status = error.response?.status
+    /** silent：调用方自行兜底（如接口未上线时回退示例数据），不弹全局提示 */
+    const silent = (error.config as SilentConfig)?.silent
+    if (silent && status !== 401) {
+      return Promise.reject(error)
+    }
     if (status === 401) {
       clearToken()
       let mode = 'local'
@@ -66,24 +72,32 @@ http.interceptors.response.use(
 
 export class BizError extends Error {
   code: number
-  constructor(code: number, message: string) {
+  constructor(code: number, message: string, silent = false) {
     super(message)
     this.code = code
-    if (code !== 0) ElMessage.error(message)
+    if (code !== 0 && !silent) ElMessage.error(message)
   }
 }
 
+/** 请求配置扩展：silent 表示调用方自带兜底，拦截器不弹提示 */
+type SilentConfig = AxiosRequestConfig & { silent?: boolean }
+export type RequestOptions = { silent?: boolean }
+
 /** 解包统一响应包后返回 data */
-export async function request<T>(config: AxiosRequestConfig): Promise<T> {
+export async function request<T>(config: SilentConfig): Promise<T> {
   const resp = await http.request<ApiResponse<T>>(config)
   return resp.data.data
 }
 
-export const get = <T>(url: string, params?: Record<string, unknown>) =>
-  request<T>({ method: 'GET', url, params })
+export const get = <T>(url: string, params?: Record<string, unknown>, opts?: RequestOptions) =>
+  request<T>({ method: 'GET', url, params, ...opts })
 
-export const post = <T>(url: string, data?: unknown, params?: Record<string, unknown>) =>
-  request<T>({ method: 'POST', url, data, params })
+export const post = <T>(
+  url: string,
+  data?: unknown,
+  params?: Record<string, unknown>,
+  opts?: RequestOptions
+) => request<T>({ method: 'POST', url, data, params, ...opts })
 
 export const put = <T>(url: string, data?: unknown) => request<T>({ method: 'PUT', url, data })
 

@@ -93,6 +93,18 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '服务指标' }
       },
       {
+        path: 'calls',
+        name: 'CallLog',
+        component: () => import('@/views/observe/CallLog.vue'),
+        meta: { title: '调用日志' }
+      },
+      {
+        path: 'system/tenant',
+        name: 'TenantKeys',
+        component: () => import('@/views/system/TenantKeys.vue'),
+        meta: { title: '租户与密钥', roles: ['admin'] }
+      },
+      {
         path: 'system/user',
         name: 'UserManage',
         component: () => import('@/views/system/UserManage.vue'),

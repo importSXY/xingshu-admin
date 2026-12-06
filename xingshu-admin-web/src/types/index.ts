@@ -560,3 +560,130 @@ export interface AuditQuery {
   pageNo?: number
   pageSize?: number
 }
+
+/* ===================== 调用日志 ===================== */
+
+/** 结构化字段级变更（审计详情里的前后快照，后端可选返回） */
+export interface FieldDiff {
+  field: string
+  before?: string
+  after?: string
+}
+
+/** 单次 MCP 调用（列表行） */
+export interface CallRecord {
+  requestId: string
+  calledAt: string
+  /** JSON-RPC 方法，目前只有 tools/call */
+  method: string
+  toolName: string
+  service: string
+  serverGroup: string
+  instanceName: string
+  clientName: string
+  apiKeyPrefix?: string
+  /** 业务结果码：200 / 200000 / 401 / 429 / 500 等 */
+  resultCode: string
+  isError: boolean
+  latencyMs: number
+  responseBytes: number
+}
+
+/** 网关链路节点（edge → auth → gateway → service） */
+export interface CallTraceNode {
+  name: string
+  detail: string
+  costMs: number
+  failed?: boolean
+}
+
+/** 单次调用详情：请求/响应原文 + 链路 */
+export interface CallDetail extends CallRecord {
+  trace: CallTraceNode[]
+  request: Record<string, unknown>
+  response: Record<string, unknown>
+  errorMessage?: string
+}
+
+/** 慢调用排行（P95 维度） */
+export interface SlowCall {
+  toolName: string
+  service: string
+  p95Ms: number
+  maxMs: number
+  calls: number
+}
+
+export interface CallQuery {
+  serverGroup?: string
+  toolName?: string
+  result?: 'all' | 'success' | 'error'
+  instanceName?: string
+  clientName?: string
+  requestId?: string
+  from?: string
+  to?: string
+  pageNo?: number
+  pageSize?: number
+}
+
+/* ===================== 租户 / 密钥 / 限流 ===================== */
+
+export interface Tenant {
+  id: number
+  name: string
+  /** 绑定的虚拟 MCP Server 分组，隔离边界 */
+  serverGroup: string
+  members: number
+  keyCount: number
+  monthlyCalls: number
+  /** 月度调用配额 */
+  quota: number
+  /** 每分钟请求上限 */
+  rpm: number
+  status: 'ACTIVE' | 'WARNING' | 'DISABLED'
+  note?: string
+}
+
+export type KeyScope = 'tools:call' | 'tools:list' | 'read:only' | 'debug' | 'admin'
+
+export interface ApiKeyItem {
+  id: number
+  name: string
+  tenantName: string
+  serverGroup: string
+  /** 展示前缀（余额不可回显） */
+  prefix: string
+  scopes: KeyScope[]
+  lastUsedAt?: string
+  expiresAt?: string
+  status: 'ACTIVE' | 'DISABLED' | 'EXPIRED'
+}
+
+/** 签发结果：明文只在此刻返回一次 */
+export interface IssuedKey {
+  id: number
+  name: string
+  plaintext: string
+  prefix: string
+  expiresAt: string
+}
+
+export interface IssueKeyPayload {
+  name: string
+  tenantId: number
+  scopes: KeyScope[]
+  expiresInDays: number
+}
+
+export interface QuotaEvent {
+  id: number
+  at: string
+  tenantName: string
+  /** 触发规则：突发 rps / 单 Key rps / 月度用量 / 日配额巡检 */
+  rule: string
+  /** 实际值 / 阈值 */
+  threshold: string
+  action: string
+  result: 'BLOCKED' | 'WARNED' | 'OK'
+}

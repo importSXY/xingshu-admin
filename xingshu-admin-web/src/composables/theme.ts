@@ -23,13 +23,9 @@ function readSaved(): 'light' | 'dark' | null {
   }
 }
 
-function systemPrefersDark(): boolean {
-  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
-}
-
-/** 初始主题：显式选择优先，其次跟随系统 */
+/** 初始主题：显式选择优先，其次跟随系统；系统为亮色时仍以暗色为准（产品默认暗色控制台） */
 function resolveInitial(): 'light' | 'dark' {
-  return readSaved() ?? (systemPrefersDark() ? 'dark' : 'light')
+  return readSaved() ?? 'dark'
 }
 
 /** 切换并持久化（用户显式操作） */

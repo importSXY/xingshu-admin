@@ -11,15 +11,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Search, WarningFilled, CircleCheckFilled, Folder, Plus, Edit, Delete, Link } from '@/components/icons'
+import { WarningFilled, Folder, Link } from '@/components/icons'
 import { yapiApi } from '@/api/yapi'
 import { serviceApi } from '@/api/service'
 import { confirmByName } from '@/composables/operation'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime, relativeTime } from '@/utils/format'
-import PageHeader from '@/components/PageHeader.vue'
-import StatusBadge from '@/components/StatusBadge.vue'
-import EmptyState from '@/components/EmptyState.vue'
 import type {
   ApiDocProjectPayload,
   ApiDocSourceType,
@@ -371,8 +368,9 @@ function reset() {
   result.value = null
 }
 
-/** failed 元素为 "工具名: 原因" 字符串，拆分展示 */
-function parseFailed(s: string): { name: string; reason: string } {
+/** failed 元素为 "工具名: 原因" 字符串，拆分展示（兼容对象形态，避免脏数据导致整页渲染失败） */
+function parseFailed(s: string | { name?: string; reason?: string }): { name: string; reason: string } {
+  if (s && typeof s === 'object') return { name: s.name ?? '--', reason: s.reason ?? '' }
   const idx = s.indexOf(':')
   if (idx > 0) return { name: s.slice(0, idx), reason: s.slice(idx + 1).trim() }
   return { name: s, reason: '' }
@@ -380,71 +378,109 @@ function parseFailed(s: string): { name: string; reason: string } {
 </script>
 
 <template>
-  <div class="page">
-    <PageHeader title="接口导入" desc="从 YApi、Swagger / OpenAPI 等来源批量生成 MCP 工具草稿，确认后发布到目标服务">
-      <template #actions>
-        <el-button v-if="step === 1" v-perm="'developer'" type="primary" :icon="Plus" @click="openProjectDialog()">添加来源</el-button>
-      </template>
-    </PageHeader>
+  <div class="console">
+    <div class="head">
+      <div>
+        <div style="font-family: var(--font-mono); font-size: 10px; color: var(--c-dim)">
+          <a style="cursor: pointer" @click="router.push('/tool')">工具</a> / 接口导入
+        </div>
+        <h1>接口导入</h1>
+        <div class="sub">从 YApi、Swagger / OpenAPI 等来源批量生成 MCP 工具草稿，确认后发布到目标服务</div>
+      </div>
+      <div class="acts">
+        <button v-if="step === 1" v-perm="'developer'" class="btn pri" type="button" @click="openProjectDialog()">
+          添加来源
+        </button>
+      </div>
+    </div>
 
-    <el-steps :active="Math.min(step, 4) - 1" align-center finish-status="success" class="steps">
-      <el-step title="选择来源" />
-      <el-step title="勾选接口" />
-      <el-step title="草稿预览" />
-      <el-step title="发布" />
-    </el-steps>
+    <div class="card" style="padding: 14px 16px">
+      <div class="steps" style="border: 0; margin: 0">
+        <div class="step" :class="{ done: step > 1, cur: step === 1 }">
+          <div class="sdot">1</div>
+          <div>
+            <div class="b">选择来源</div>
+            <div class="d">YApi / OpenAPI 地址</div>
+          </div>
+        </div>
+        <div class="step" :class="{ done: step > 2, cur: step === 2 }">
+          <div class="sdot">2</div>
+          <div>
+            <div class="b">勾选接口</div>
+            <div class="d">按分组筛选并勾选</div>
+          </div>
+        </div>
+        <div class="step" :class="{ done: step > 3, cur: step === 3 }">
+          <div class="sdot">3</div>
+          <div>
+            <div class="b">草稿预览</div>
+            <div class="d">行内修改工具名</div>
+          </div>
+        </div>
+        <div class="step" :class="{ cur: step >= 4 }">
+          <div class="sdot">4</div>
+          <div>
+            <div class="b">发布</div>
+            <div class="d">目标服务与冲突策略</div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- ① 选择项目（内嵌项目管理：可选已有项目，也可就地添加/编辑/删除） -->
-    <div v-show="step === 1" class="step-body centered">
-      <div class="pick-toolbar">
-        <span class="pick-hint">点击来源行，开始导入该来源下的接口</span>
+    <div v-show="step === 1" class="card">
+      <div class="ch">
+        <h2>接口来源</h2>
+        <span class="hint">点击来源行，开始导入该来源下的接口</span>
+        <div class="r">
+          <span>{{ projects.length }} 个来源</span>
+        </div>
       </div>
-      <!-- 列宽合计必须 ≤ 内容区宽度，否则 Element 会把最右的操作列挤出可视区（按钮被裁切）。
-           地址不再单独占一列：30+ 字符的 URL 和名称抢同一行，谁都不够用，
-           改成名称下方一行小字，一行读一个来源，也顺带把 6 列压到 5 列。 -->
-      <el-table :data="projects" @row-click="(row: YapiProject) => chooseProject(row.id)" class="clickable">
-        <el-table-column label="来源" min-width="380">
-          <template #default="{ row }">
-            <div class="src-cell">
-              <el-icon class="proj-icon"><Folder /></el-icon>
-              <div class="src-main">
-                <span class="proj-name">{{ row.name }}</span>
-                <span class="src-addr mono" :title="sourceAddress(row)">{{ sourceAddress(row) }}</span>
-              </div>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="类型" width="150">
-          <template #default="{ row }">
-            <el-tag size="small" effect="plain">{{ sourceLabel(row.sourceType) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="凭证" width="96">
-          <template #default="{ row }">
-            <span class="text-tertiary" style="font-size: var(--text-sm)">{{ row.tokenMask || '未配置' }}</span>
-          </template>
-        </el-table-column>
-        <!-- 这里只留相对时间（5 小时前），完整时刻放 title：两段拼起来 180px 也放不下，会折行 -->
-        <el-table-column label="创建时间" width="120">
-          <template #default="{ row }">
-            <span class="text-tertiary" style="font-size: var(--text-sm)" :title="formatDateTime(row.createdAt)">
-              {{ relativeTime(row.createdAt) }}
-            </span>
-          </template>
-        </el-table-column>
-        <!-- 行点击即选择，操作列只留来源维护 -->
-        <el-table-column label="操作" width="90" class-name="op-col">
-          <template #default="{ row }">
-            <el-button v-if="canManageProject(row)" text size="small" class="op-btn" :icon="Edit" title="编辑" aria-label="编辑" @click.stop="openProjectDialog(row)" />
-            <el-button v-if="canManageProject(row)" text size="small" class="op-btn op-btn--danger" :icon="Delete" title="删除" aria-label="删除" @click.stop="removeProject(row)" />
-          </template>
-        </el-table-column>
-        <template #empty>
-          <EmptyState title="还没有接好的接口来源" desc="添加 YApi 或 OpenAPI 文档地址后，即可批量导入接口生成工具。">
-            <el-button v-perm="'developer'" type="primary" @click="openProjectDialog()">添加来源</el-button>
-          </EmptyState>
-        </template>
-      </el-table>
+      <!-- 列宽合计控制在可视区内：地址不再单独占一列（30+ 字符的 URL 会和名称抢同一行），
+           改成名称下方一行小字，一行读一个来源。 -->
+      <div v-if="projects.length" class="tblwrap">
+        <table>
+          <thead>
+            <tr>
+              <th>来源</th>
+              <th style="width: 150px">类型</th>
+              <th style="width: 100px">凭证</th>
+              <th style="width: 120px">创建时间</th>
+              <th style="width: 110px"></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in projects" :key="row.id" class="row-click" @click="chooseProject(row.id)">
+              <td>
+                <div class="src-cell">
+                  <el-icon class="proj-icon"><Folder /></el-icon>
+                  <div class="src-main">
+                    <span class="proj-name">{{ row.name }}</span>
+                    <span class="src-addr" :title="sourceAddress(row)">{{ sourceAddress(row) }}</span>
+                  </div>
+                </div>
+              </td>
+              <td><span class="chip">{{ sourceLabel(row.sourceType) }}</span></td>
+              <td class="dim">{{ row.tokenMask || '未配置' }}</td>
+              <!-- 只留相对时间，完整时刻放 title：两段拼起来会折行 -->
+              <td class="dim" :title="formatDateTime(row.createdAt)">{{ relativeTime(row.createdAt) }}</td>
+              <td style="text-align: right">
+                <template v-if="canManageProject(row)">
+                  <button class="btn sm" type="button" @click.stop="openProjectDialog(row)">编辑</button>
+                  <button class="btn sm danger" type="button" @click.stop="removeProject(row)">删除</button>
+                </template>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="empty">
+        <b>还没有接好的接口来源</b>
+        <div style="margin-top: 5px">添加 YApi 或 OpenAPI 文档地址后，即可批量导入接口生成工具。</div>
+        <button v-perm="'developer'" class="btn pri" type="button" style="margin-top: 12px" @click="openProjectDialog()">
+          添加来源
+        </button>
+      </div>
 
       <!-- 来源添加/编辑弹窗 -->
       <el-dialog v-model="projectDialogVisible" class="source-dialog" width="560px" align-center>
@@ -516,26 +552,31 @@ function parseFailed(s: string): { name: string; reason: string } {
     </div>
 
     <!-- ② 分组树 + 接口勾选 -->
-    <div v-show="step === 2" class="step-body two-col" v-loading="treeLoading">
-      <div class="cat-tree">
-        <div class="tree-title">分组</div>
-        <div class="tree-item" :class="{ active: selectedCatId === null }" @click="chooseCat(null as never)">
-          全部接口（{{ interfaces.length }}）
+    <div v-show="step === 2" class="two-col" v-loading="treeLoading">
+      <div class="card cat-tree">
+        <div class="ch">
+          <h2>分组</h2>
         </div>
-        <div
-          v-for="item in flatCats"
-          :key="item.cat.id"
-          class="tree-item"
-          :class="{ active: selectedCatId === item.cat.id, 'tree-child': item.depth > 0 }"
-          :style="{ paddingLeft: `calc(var(--space-3) + ${item.depth * 18}px)` }"
-          @click="chooseCat(item.cat.id)"
-        >
-          {{ item.cat.name }}（{{ item.cat.count ?? 0 }}）
+        <div class="tree-list">
+          <div class="tree-item" :class="{ on: selectedCatId === null }" @click="chooseCat(null as never)">
+            全部接口<span class="n">{{ interfaces.length }}</span>
+          </div>
+          <div
+            v-for="item in flatCats"
+            :key="item.cat.id"
+            class="tree-item"
+            :class="{ on: selectedCatId === item.cat.id, child: item.depth > 0 }"
+            :style="{ paddingLeft: `${10 + item.depth * 14}px` }"
+            @click="chooseCat(item.cat.id)"
+          >
+            {{ item.cat.name }}<span class="n">{{ item.cat.count ?? 0 }}</span>
+          </div>
         </div>
       </div>
 
-      <div class="iface-panel">
-        <div class="iface-toolbar">
+      <div class="card iface-panel">
+        <div class="ch">
+          <h2>接口列表</h2>
           <el-checkbox
             :model-value="allVisibleSelected"
             :indeterminate="someVisibleSelected"
@@ -543,169 +584,211 @@ function parseFailed(s: string): { name: string; reason: string } {
           >
             全选当前列表
           </el-checkbox>
-          <el-input v-model="pathFilter" placeholder="过滤路径 /order" :prefix-icon="Search" clearable style="width: 220px" />
-          <span class="text-tertiary" style="font-size: var(--text-sm)">已选 {{ selectedInterfaceIds.length }} 个接口</span>
+          <input v-model="pathFilter" class="inp" placeholder="过滤路径 /order" style="width: 200px" />
+          <div class="r">
+            <span>已选 {{ selectedInterfaceIds.length }} 个</span>
+          </div>
         </div>
-        <el-table :data="visibleInterfaces" max-height="480">
-          <el-table-column width="48">
-            <template #default="{ row }">
-              <el-checkbox
-                :model-value="selectedSet.has(row.id)"
-                @update:model-value="(v: boolean | string | number) => toggleOne(row.id, !!v)"
-              />
-            </template>
-          </el-table-column>
-          <el-table-column label="方法" prop="method" width="90">
-            <template #default="{ row }"><span class="mono">{{ row.method }}</span></template>
-          </el-table-column>
-          <el-table-column label="路径" prop="path" min-width="240">
-            <template #default="{ row }"><span class="mono">{{ row.path }}</span></template>
-          </el-table-column>
-          <el-table-column label="标题" prop="title" min-width="200" />
-          <el-table-column label="建议工具名" min-width="180">
-            <template #default="{ row }">
-              <span class="mono text-tertiary">{{ row.suggestedToolName || '--' }}</span>
-            </template>
-          </el-table-column>
-        </el-table>
+        <div class="tblwrap" style="max-height: 480px; overflow-y: auto">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 40px"></th>
+                <th style="width: 80px">方法</th>
+                <th>路径</th>
+                <th>标题</th>
+                <th style="width: 190px">建议工具名</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in visibleInterfaces" :key="row.id">
+                <td>
+                  <el-checkbox
+                    :model-value="selectedSet.has(row.id)"
+                    @update:model-value="(v: boolean | string | number) => toggleOne(row.id, !!v)"
+                  />
+                </td>
+                <td><span class="mono">{{ row.method }}</span></td>
+                <td><span class="mono">{{ row.path }}</span></td>
+                <td class="dim">{{ row.title }}</td>
+                <td><span class="mono dim">{{ row.suggestedToolName || '--' }}</span></td>
+              </tr>
+              <tr v-if="!visibleInterfaces.length">
+                <td colspan="5">
+                  <div class="empty">当前筛选下没有接口</div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
 
     <!-- ③ 草稿预览 -->
-    <div v-show="step === 3" class="step-body">
-      <el-alert
-        v-if="unmappedCount"
-        type="warning"
-        show-icon
-        :closable="false"
-        :title="`${unmappedCount} 个接口存在未映射字段，已原样保留在草稿中，请人工确认`"
-        style="margin-bottom: var(--space-4)"
-      />
-      <el-alert
-        v-if="draftWarnings.length"
-        type="warning"
-        show-icon
-        :closable="false"
-        :title="`草稿级警告：${draftWarnings.join('；')}`"
-        style="margin-bottom: var(--space-4)"
-      />
-      <el-table :data="draftTools">
-        <el-table-column label="工具名（可修改）" min-width="220">
-          <template #default="{ row }">
-            <el-input v-model="row.name" size="small" :placeholder="suggestName(row)" class="mono-input" />
-          </template>
-        </el-table-column>
-        <el-table-column label="方法" width="90">
-          <template #default="{ row }"><span class="mono">{{ row.yapiMethod ?? '--' }}</span></template>
-        </el-table-column>
-        <el-table-column label="路径" min-width="220">
-          <template #default="{ row }"><span class="mono">{{ row.yapiPath ?? '--' }}</span></template>
-        </el-table-column>
-        <el-table-column label="未映射字段" min-width="240">
-          <template #default="{ row }">
-            <span v-if="row._unmapped && Object.keys(row._unmapped).length" class="warn-text">
-              <el-icon><WarningFilled /></el-icon>
-              {{ Object.keys(row._unmapped).join('、') }}
-            </span>
-            <span v-else class="text-tertiary" style="font-size: var(--text-sm)">全部已映射</span>
-          </template>
-        </el-table-column>
-      </el-table>
+    <div v-show="step === 3" class="card">
+      <div class="ch">
+        <h2>草稿预览</h2>
+        <span class="hint">工具名可在行内修改，发布前请核对</span>
+        <div class="r">
+          <span>{{ draftTools.length }} 个工具</span>
+        </div>
+      </div>
+      <div v-if="unmappedCount" class="alert" style="margin: 0 0 10px">
+        <span class="d"></span>
+        <b>{{ unmappedCount }} 个接口存在未映射字段</b>
+        <em>已原样保留在草稿中，请人工确认</em>
+      </div>
+      <div v-if="draftWarnings.length" class="alert" style="margin: 0 0 10px">
+        <span class="d"></span>
+        <b>草稿级警告</b>
+        <em>{{ draftWarnings.join('；') }}</em>
+      </div>
+      <div class="tblwrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 260px">工具名（可修改）</th>
+              <th style="width: 80px">方法</th>
+              <th>路径</th>
+              <th style="width: 240px">未映射字段</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in draftTools" :key="row.name + (row.yapiPath ?? '')">
+              <td>
+                <input v-model="row.name" class="inp" style="height: 26px; font-size: 11px" :placeholder="suggestName(row)" />
+              </td>
+              <td><span class="mono">{{ row.yapiMethod ?? '--' }}</span></td>
+              <td><span class="mono">{{ row.yapiPath ?? '--' }}</span></td>
+              <td>
+                <span v-if="row._unmapped && Object.keys(row._unmapped).length" class="warn-text">
+                  <el-icon><WarningFilled /></el-icon>
+                  {{ Object.keys(row._unmapped).join('、') }}
+                </span>
+                <span v-else class="dim">全部已映射</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <!-- ④ 目标服务 + 冲突策略 -->
-    <div v-show="step === 4" class="step-body narrow">
-      <el-form label-width="140px" label-position="left">
-        <el-form-item label="目标 MCP 服务" required>
-          <el-select v-model="targetService" placeholder="选择目标服务" style="width: 100%">
-            <el-option v-for="s in services" :key="s.name" :label="`${s.name}（${s.toolCount} 个工具）`" :value="s.name" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="冲突策略">
-          <el-radio-group v-model="conflictStrategy">
-            <el-radio value="skip">跳过同名工具</el-radio>
-            <el-radio value="overwrite">覆盖同名工具</el-radio>
-          </el-radio-group>
-          <p class="form-tip">未勾选覆盖时，同名工具将被跳过并列入结果报告</p>
-        </el-form-item>
-      </el-form>
+    <div v-show="step === 4" class="card narrow">
+      <div class="ch">
+        <h2>发布设置</h2>
+        <span class="hint">草稿写入目标服务的工具清单</span>
+      </div>
+      <div class="fields">
+        <div class="field">
+          <label>目标 MCP 服务 <i class="req">*</i></label>
+          <select v-model="targetService" class="inp">
+            <option value="" disabled>选择目标服务</option>
+            <option v-for="s in services" :key="s.name" :value="s.name">{{ s.name }}（{{ s.toolCount }} 个工具）</option>
+          </select>
+          <p class="tip">发布后工具立即出现在该服务的工具清单中</p>
+        </div>
+        <div class="field">
+          <label>冲突策略</label>
+          <div class="radio-row">
+            <label><input v-model="conflictStrategy" type="radio" value="skip" /> 跳过同名工具</label>
+            <label><input v-model="conflictStrategy" type="radio" value="overwrite" /> 覆盖同名工具</label>
+          </div>
+          <p class="tip">未勾选覆盖时，同名工具将被跳过并列入结果报告</p>
+        </div>
+      </div>
     </div>
 
     <!-- 结果报告 -->
-    <div v-show="step === 5" class="step-body narrow">
+    <div v-show="step === 5" class="card narrow">
+      <div class="ch">
+        <h2>导入结果</h2>
+        <span class="hint">按工具名逐条核对，失败项可修正后重试</span>
+      </div>
       <div class="report">
-        <div class="report-item">
-          <el-icon class="text-success"><CircleCheckFilled /></el-icon>
-          <span>成功 {{ result?.success?.length ?? 0 }}</span>
+        <div class="rep ok">
+          <b>{{ result?.success?.length ?? 0 }}</b><span>成功</span>
         </div>
-        <div v-if="result?.overridden?.length" class="report-item">
-          <span class="text-warning">覆盖 {{ result.overridden.length }}</span>
+        <div class="rep warn">
+          <b>{{ result?.overridden?.length ?? 0 }}</b><span>覆盖</span>
         </div>
-        <div class="report-item">
-          <span class="text-tertiary">跳过 {{ result?.skipped?.length ?? 0 }}</span>
+        <div class="rep">
+          <b>{{ result?.skipped?.length ?? 0 }}</b><span>跳过</span>
         </div>
-        <div class="report-item">
-          <span class="text-danger">失败 {{ result?.failed?.length ?? 0 }}</span>
+        <div class="rep bad">
+          <b>{{ result?.failed?.length ?? 0 }}</b><span>失败</span>
         </div>
       </div>
-      <el-table :data="(result?.failed ?? []).map(parseFailed)" style="margin-top: var(--space-4)">
-        <el-table-column label="工具名" prop="name" min-width="200">
-          <template #default="{ row }"><span class="mono">{{ row.name }}</span></template>
-        </el-table-column>
-        <el-table-column label="失败原因" prop="reason" min-width="300" />
-        <template #empty>
-          <span class="text-tertiary" style="font-size: var(--text-sm)">无失败项</span>
-        </template>
-      </el-table>
-      <el-table v-if="result?.skipped?.length" :data="result.skipped.map((s) => ({ s }))" style="margin-top: var(--space-4)">
-        <el-table-column label="跳过项" prop="s">
-          <template #default="{ row }"><span class="mono">{{ row.s }}</span></template>
-        </el-table-column>
-      </el-table>
+      <div class="tblwrap" style="margin-top: 12px">
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 240px">工具名</th>
+              <th>失败原因</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in (result?.failed ?? []).map(parseFailed)" :key="row.name">
+              <td><span class="mono">{{ row.name }}</span></td>
+              <td class="dim wrap">{{ row.reason }}</td>
+            </tr>
+            <tr v-if="!result?.failed?.length">
+              <td colspan="2"><div class="empty">无失败项</div></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="result?.skipped?.length" class="tblwrap" style="margin-top: 10px">
+        <table>
+          <thead>
+            <tr>
+              <th>跳过项</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="s in result.skipped" :key="s">
+              <td><span class="mono">{{ s }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
-    <div class="step-footer">
-      <el-button v-if="step > 1 && step < 5" @click="step -= 1">上一步</el-button>
-      <el-button v-if="step === 2" type="primary" :loading="submitting" @click="generateDraft">生成草稿</el-button>
-      <el-button v-if="step === 3" type="primary" @click="step = 4">下一步</el-button>
-      <el-button v-if="step === 4" type="primary" :loading="submitting" @click="publishDraft">发布到服务</el-button>
-      <el-button v-if="step === 5" type="primary" @click="reset">再导入一批</el-button>
-      <el-button v-if="step === 5" @click="router.push(`/service/${encodeURIComponent(targetService)}`)">查看服务</el-button>
+    <div class="card">
+      <div class="ok-line" style="border-top: 0">
+        <span>第 {{ Math.min(step, 4) }} / 4 步</span>
+        <button v-if="step > 1 && step < 5" class="btn" type="button" @click="step -= 1">上一步</button>
+        <button v-if="step === 2" class="btn pri" type="button" :disabled="submitting" @click="generateDraft">
+          {{ submitting ? '生成中…' : '生成草稿' }}
+        </button>
+        <button v-if="step === 3" class="btn pri" type="button" @click="step = 4">下一步</button>
+        <button v-if="step === 4" class="btn pri" type="button" :disabled="submitting" @click="publishDraft">
+          {{ submitting ? '发布中…' : '发布到服务' }}
+        </button>
+        <button v-if="step === 5" class="btn" type="button" @click="reset">再导入一批</button>
+        <button
+          v-if="step === 5"
+          class="btn pri"
+          type="button"
+          @click="router.push(`/service/${encodeURIComponent(targetService)}`)"
+        >
+          查看服务
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-/* 步骤条与第一步表格同宽：宽度一致才能在视觉上作为同一条纵向轴 */
-.steps {
-  max-width: 960px;
-  margin: 0 auto var(--space-6);
-}
-.step-body {
-  min-height: 260px;
-}
-.step-body.narrow {
+.narrow {
   max-width: 720px;
-  margin: 0 auto;
 }
-/* 960 = 来源 380 + 类型 150 + 凭证 96 + 时间 160 + 操作 90 的余量起点，
- * 低于这个宽度列就挤不下，最右的操作按钮会被裁掉 */
-.step-body.centered {
-  max-width: 960px;
-  margin: 0 auto;
+.steps {
+  max-width: none;
 }
-.pick-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: var(--space-4);
-}
-.pick-hint {
-  font-size: var(--text-sm);
-  color: var(--text-tertiary);
-}
-:deep(.op-col) .cell {
-  white-space: nowrap;
+/* 来源表操作列：删除是危险动作，用文字色区分 */
+.btn.danger {
+  color: var(--danger-text);
 }
 /* 来源列两行：图标做整行的锚点，名称与地址在它右侧成一列，两者的左边缘才对得齐 */
 .src-cell {
@@ -726,62 +809,62 @@ function parseFailed(s: string): { name: string; reason: string } {
 }
 .proj-icon {
   margin-top: 3px;
-  color: var(--text-tertiary);
+  color: var(--c-dim);
 }
 .src-addr {
-  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
   line-height: 1.4;
-  color: var(--text-tertiary);
+  color: var(--c-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .two-col {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: var(--space-6);
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
 }
 .cat-tree {
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-card);
-  background: var(--bg-elevated);
-  padding: var(--space-3);
-  max-height: 560px;
+  padding-bottom: 8px;
+}
+.tree-list {
+  padding: 4px 6px 0;
+  max-height: 520px;
   overflow-y: auto;
 }
-.tree-title {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  padding: 0 var(--space-2) var(--space-2);
-}
 .tree-item {
-  padding: 6px var(--space-3);
-  border-radius: var(--radius-control);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--c-muted);
   cursor: pointer;
 }
 .tree-item:hover {
-  background: var(--bg-subtle);
+  background: var(--c-hover);
+  color: var(--c-text);
 }
-.tree-item.active {
-  background: var(--accent-subtle);
-  color: var(--accent-text);
+.tree-item.on {
+  background: var(--c-selected);
+  color: var(--accent);
+  font-weight: 500;
 }
-.tree-child {
-  color: var(--text-tertiary);
+.tree-item.child {
+  color: var(--c-dim);
+  font-size: 11px;
 }
-.tree-child.active {
-  color: var(--accent-text);
+.tree-item .n {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--c-dim);
 }
-.iface-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  margin-bottom: var(--space-3);
-}
-.clickable :deep(.el-table__row) {
-  cursor: pointer;
+.iface-panel {
+  padding-bottom: 0;
 }
 .warn-text {
   color: var(--warning-text);
@@ -792,17 +875,68 @@ function parseFailed(s: string): { name: string; reason: string } {
 }
 .report {
   display: flex;
-  gap: var(--space-8);
-  padding: var(--space-4);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-card);
-  font-size: var(--text-base);
+  gap: 10px;
 }
-.report-item {
+.rep {
+  flex: 1;
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--c-soft);
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+}
+.rep b {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--c-text);
+}
+.rep span {
+  font-size: 10.5px;
+  color: var(--c-dim);
+}
+.rep.ok b {
+  color: var(--success-text);
+}
+.rep.warn b {
+  color: var(--warning-text);
+}
+.rep.bad b {
+  color: var(--danger-text);
+}
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 380px;
+  margin-top: 12px;
+}
+.field .req {
+  color: var(--danger-text);
+  font-style: normal;
+}
+.field .tip {
+  margin: 5px 0 0;
+  font-size: 11px;
+  color: var(--c-dim);
+}
+.radio-row {
+  display: flex;
+  gap: 16px;
+  padding-top: 5px;
+}
+.radio-row label {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
+  font-size: 11.5px;
+  color: var(--c-text);
+}
+.radio-row input {
+  accent-color: var(--accent);
 }
 
 /* ===== 接口来源弹窗：标题区 / 表单分组 / 底部主次 =====

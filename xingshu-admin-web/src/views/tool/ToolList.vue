@@ -1,19 +1,14 @@
 <script setup lang="ts">
 /**
- * 工具列表（§3.2 入口页）：跨服务聚合展示，操作 = 编辑 / 启停 / 删除
- * 工具详情为后端扁平模型，api 层 fromFlatModel 转换
+ * 工具索引（跨服务聚合）：名称 / 所属服务 / 运行时注册名 / 描述 / 启停
+ * 与「服务与工具」同款控制台皮肤；数据仍按服务逐个拉取后本地过滤分页
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Delete, Edit, Plus, Search } from '@/components/icons'
 import { serviceApi } from '@/api/service'
 import { toolApi, fromFlatModel } from '@/api/tool'
 import { confirmByName } from '@/composables/operation'
-import { useTableHeight } from '@/composables/tableHeight'
-import PageHeader from '@/components/PageHeader.vue'
-import EmptyState from '@/components/EmptyState.vue'
-import TableSkeleton from '@/components/TableSkeleton.vue'
 import { display } from '@/utils/format'
 import type { ServiceListItem, ToolDefinition } from '@/types'
 
@@ -33,7 +28,6 @@ const keyword = ref('')
 const serviceFilter = ref('')
 const enabledOnly = ref<'all' | 'enabled' | 'disabled'>('all')
 const createTarget = ref('')
-const { headRef, tableHeight } = useTableHeight()
 
 const filtered = computed(() =>
   rows.value.filter((r) => {
@@ -46,13 +40,14 @@ const filtered = computed(() =>
   })
 )
 
-/* ---- 前端分页（跨服务聚合全量拉取 + 本地过滤，分页在过滤结果上切片） ---- */
+const enabledCount = computed(() => rows.value.filter((r) => r.enabled !== false).length)
+const serviceCount = computed(() => new Set(rows.value.map((r) => r.service)).size)
+
+/* ---- 前端分页 ---- */
 const pageNo = ref(1)
 const pageSize = ref(20)
-const paged = computed(() =>
-  filtered.value.slice((pageNo.value - 1) * pageSize.value, pageNo.value * pageSize.value)
-)
-/* 过滤条件变化回到第 1 页；数据减少（删除/刷新）时收拢到合法页码 */
+const paged = computed(() => filtered.value.slice((pageNo.value - 1) * pageSize.value, pageNo.value * pageSize.value))
+const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
 watch([keyword, serviceFilter, enabledOnly], () => (pageNo.value = 1))
 watch(filtered, (list) => {
   const max = Math.max(1, Math.ceil(list.length / pageSize.value))
@@ -86,7 +81,7 @@ async function load() {
         }
       })
     )
-    rows.value = all
+    rows.value = all.sort((a, b) => `${a.service}/${a.name}`.localeCompare(`${b.service}/${b.name}`))
   } finally {
     loading.value = false
   }
@@ -97,6 +92,10 @@ function goEditor(row: ToolRow) {
   router.push(`/service/${encodeURIComponent(row.service)}/tool/${encodeURIComponent(row.name)}`)
 }
 
+function goService(row: ToolRow) {
+  router.push(`/service/${encodeURIComponent(row.service)}`)
+}
+
 /** 页头：选择服务后进入该服务的创建工具页 */
 function onCreateIn(name: string) {
   createTarget.value = ''
@@ -104,16 +103,14 @@ function onCreateIn(name: string) {
   router.push(`/service/${encodeURIComponent(name)}/tool/create`)
 }
 
-async function requestToggle(row: ToolRow): Promise<boolean> {
+async function requestToggle(row: ToolRow) {
   const next = row.enabled === false
   try {
     await toolApi.toggle(row.service, row.name, next)
     row.enabled = next
     ElMessage.success(next ? '已启用' : '已停用')
-    return true
   } catch {
-    /* 拦截器已提示；before-change 返回 false，开关保持原态 */
-    return false
+    /* 拦截器已提示 */
   }
 }
 
@@ -135,138 +132,117 @@ async function onDelete(row: ToolRow) {
 </script>
 
 <template>
-  <div class="page">
-    <div ref="headRef" class="sticky-head">
-      <PageHeader title="工具" desc="维护各服务的 MCP 工具（Schema / 协议转化模版）">
-        <template #actions>
-          <el-select
-            v-perm="'developer'"
-            v-model="createTarget"
-            clearable
-            placeholder="选择服务后创建"
-            style="width: 200px"
-            @change="onCreateIn"
-          >
-            <el-option v-for="s in services" :key="s.name" :label="s.name" :value="s.name" />
-          </el-select>
-        </template>
-      </PageHeader>
-
-      <div class="page-filter">
-        <el-input v-model="keyword" placeholder="工具名/描述" :prefix-icon="Search" clearable style="width: 220px" />
-        <el-select v-model="serviceFilter" clearable placeholder="服务: 全部" style="width: 180px">
-          <el-option v-for="s in services" :key="s.name" :label="s.name" :value="s.name" />
-        </el-select>
-        <el-select v-model="enabledOnly" style="width: 130px">
-          <el-option label="状态: 全部" value="all" />
-          <el-option label="已启用" value="enabled" />
-          <el-option label="已停用" value="disabled" />
-        </el-select>
-        <span class="text-tertiary" style="font-size: var(--text-sm)">共 {{ filtered.length }} 个工具</span>
+  <div class="console">
+    <div class="head">
+      <div>
+        <h1>工具</h1>
+        <div class="sub">维护各服务的 MCP 工具（Schema / 协议转化模版），运行时按「服务名_tools_工具名」暴露</div>
+      </div>
+      <div class="acts">
+        <input v-model="keyword" class="inp" placeholder="搜索工具名 / 描述" style="width: 180px" />
+        <select v-model="serviceFilter" class="inp" style="width: 160px">
+          <option value="">服务：全部</option>
+          <option v-for="s in services" :key="s.name" :value="s.name">{{ s.name }}</option>
+        </select>
+        <select v-model="enabledOnly" class="inp" style="width: 120px">
+          <option value="all">状态：全部</option>
+          <option value="enabled">已启用</option>
+          <option value="disabled">已停用</option>
+        </select>
+        <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '刷新' }}</button>
+        <button v-perm="'developer'" class="btn" type="button" @click="router.push('/yapi')">从 YApi 导入</button>
+        <select v-model="createTarget" class="inp" style="width: 150px" @change="onCreateIn(createTarget)">
+          <option value="">新建工具到服务…</option>
+          <option v-for="s in services" :key="s.name" :value="s.name">{{ s.name }}</option>
+        </select>
       </div>
     </div>
 
-    <TableSkeleton v-if="loading && !rows.length" :rows="8" :columns="7" />
-    <el-table v-else v-loading="loading" :data="paged" :height="tableHeight">
-      <el-table-column label="工具名" min-width="210">
-        <template #default="{ row }">
-          <a class="tool-name mono" @click="goEditor(row)">{{ row.name }}</a>
-        </template>
-      </el-table-column>
-      <el-table-column label="所属服务" width="170">
-        <template #default="{ row }">
-          <router-link :to="`/service/${encodeURIComponent(row.service)}`" class="svc-chip mono" :title="row.service">
-            {{ row.service }}
-          </router-link>
-        </template>
-      </el-table-column>
-      <el-table-column label="运行时注册名" min-width="220">
-        <template #default="{ row }">
-          <span class="mono text-tertiary">{{ row.runtimeName || `${row.service}_tools_${row.name}` }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="描述" min-width="220">
-        <template #default="{ row }"><span class="text-secondary">{{ display(row.description) }}</span></template>
-      </el-table-column>
-      <el-table-column label="状态" width="150">
-        <template #default="{ row }">
-          <div class="status-cell">
-            <el-switch
-              v-perm="'developer'"
-              :model-value="row.enabled !== false"
-              :before-change="() => requestToggle(row)"
-              :title="row.enabled !== false ? '点击停用' : '点击启用'"
-            />
-            <span v-if="row.enabled !== false" class="text-success">启用</span>
-            <span v-else class="text-tertiary">停用</span>
-          </div>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="90" fixed="right">
-        <template #default="{ row }">
-          <el-button v-perm="'developer'" text size="small" class="op-btn" :icon="Edit" title="编辑" aria-label="编辑" @click="goEditor(row)" />
-          <el-button v-perm="'developer'" text size="small" class="op-btn op-btn--danger" :icon="Delete" title="删除" aria-label="删除" @click="onDelete(row)" />
-        </template>
-      </el-table-column>
-      <template #empty>
-        <EmptyState v-if="!loading" title="还没有工具" desc="从 YApi 批量导入，或进入服务详情手动创建。">
-          <el-button v-perm="'developer'" type="primary" :icon="Plus" @click="router.push('/yapi')">从 YApi 导入</el-button>
-        </EmptyState>
-      </template>
-    </el-table>
+    <div class="metrics">
+      <div class="metric">
+        <div class="lb">工具<span>全部服务</span></div>
+        <div class="val">{{ rows.length }}<small>个</small></div>
+        <div class="ft">{{ enabledCount }} 启用 · {{ rows.length - enabledCount }} 停用</div>
+      </div>
+      <div class="metric">
+        <div class="lb">覆盖服务<span>已注册</span></div>
+        <div class="val">{{ serviceCount }}<small>个</small></div>
+        <div class="ft">Nacos 中共 {{ services.length }} 个服务</div>
+      </div>
+      <div class="metric">
+        <div class="lb">当前筛选<span>结果</span></div>
+        <div class="val">{{ filtered.length }}<small>个</small></div>
+        <div class="ft">第 {{ pageNo }} / {{ totalPages }} 页</div>
+      </div>
+    </div>
 
-    <el-pagination
-      v-model:current-page="pageNo"
-      v-model:page-size="pageSize"
-      :total="filtered.length"
-      :page-sizes="[10, 20, 50, 100]"
-      layout="total, sizes, prev, pager, next"
-      background
-      style="margin-top: var(--space-4); justify-content: flex-end"
-      @size-change="pageNo = 1"
-    />
+    <div class="card">
+      <div class="ch pad">
+        <h2>工具索引</h2>
+        <span class="hint">点击工具名进入编辑 · 开关即时生效于网关</span>
+        <div class="r"><span>{{ filtered.length }} 条</span></div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>工具名</th>
+            <th>所属服务</th>
+            <th>运行时注册名</th>
+            <th>描述</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in paged" :key="`${row.service}/${row.name}`" class="row-click" @click="goEditor(row)">
+            <td class="sname">{{ row.name }}</td>
+            <td>
+              <span class="chip" @click.stop="goService(row)">{{ row.service }}</span>
+            </td>
+            <td class="mono dim wrap-mono">{{ row.runtimeName || `${row.service}_tools_${row.name}` }}</td>
+            <td class="dim wrap">{{ display(row.description) }}</td>
+            <td @click.stop>
+              <div class="inline-ctl">
+                <button
+                  v-perm="'developer'"
+                  class="sw"
+                  type="button"
+                  :class="{ on: row.enabled !== false }"
+                  :aria-label="`${row.name} 启停`"
+                  @click="requestToggle(row)"
+                ></button>
+                <span>{{ row.enabled !== false ? '启用' : '停用' }}</span>
+              </div>
+            </td>
+            <td @click.stop>
+              <div class="row-act txt">
+                <button v-perm="'developer'" type="button" @click="goEditor(row)">编辑</button>
+                <button v-perm="'developer'" class="danger" type="button" @click="onDelete(row)">删除</button>
+              </div>
+            </td>
+          </tr>
+          <tr v-if="loading && !rows.length">
+            <td colspan="6"><div class="empty">正在聚合各服务工具…</div></td>
+          </tr>
+          <tr v-else-if="!paged.length">
+            <td colspan="6">
+              <div class="empty">
+                {{ rows.length ? '没有匹配的工具' : '还没有工具 · 从 YApi 批量导入，或进入服务详情手动创建' }}
+                <div v-if="!rows.length" style="margin-top: 10px">
+                  <button v-perm="'developer'" class="btn pri" type="button" @click="router.push('/yapi')">
+                    从 YApi 导入
+                  </button>
+                </div>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="pager">
+        <span>第 {{ pageNo }} / {{ totalPages }} 页 · 共 {{ filtered.length }} 个</span>
+        <button class="btn sm" type="button" :disabled="pageNo <= 1" @click="pageNo--">上一页</button>
+        <button class="btn sm" type="button" :disabled="pageNo >= totalPages" @click="pageNo++">下一页</button>
+      </div>
+    </div>
   </div>
 </template>
-
-<style scoped>
-.status-cell {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-/* 工具名=主标识：深文字色立主体，hover 才显可点（蓝只留给功能态） */
-.tool-name {
-  color: var(--text-primary);
-  font-weight: 500;
-  cursor: pointer;
-  transition: color var(--duration-hover) var(--ease-out-expo);
-}
-.tool-name:hover {
-  color: var(--accent-text);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-/* 所属服务=次级实体引用：中性 chip，单行省略，hover 微亮提示可跳 */
-.svc-chip {
-  display: inline-block;
-  box-sizing: border-box;
-  max-width: 100%;
-  padding: 2px var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.6;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
-  transition:
-    background var(--duration-hover) var(--ease-out-expo),
-    color var(--duration-hover) var(--ease-out-expo);
-}
-.svc-chip:hover {
-  background: var(--accent-subtle);
-  color: var(--accent-text);
-}
-</style>

@@ -1,25 +1,26 @@
 <script setup lang="ts">
 /**
- * App Shell（§4.4）：全高贴边侧栏（232px/折叠 64px，内含品牌区）+ 右侧透明顶栏 56px
- *  - 环境徽章：TEST=success 胶囊；PROD=danger 胶囊 + 顶栏 2px 色条
- *  - 当前菜单：accent-subtle 整块药片填充
- *  - 顶栏右侧：明暗主题切换（token 已就绪，chart.ts 监听 html.dark 同步图表配色）
- *  - 侧栏底部：网关健康摘要
+ * App Shell（对齐 design-demos/system 原型）
+ *  - 侧栏 200px 定宽：品牌区 + 分组导航（观测/配置/运维/系统）+ 网关健康摘要
+ *  - 顶栏 52px：面包屑 + 实时标识 + 环境徽章 + 用户菜单（保留明暗切换）
+ *  - 内容区 18/22/26 内边距，交给各页 .console 组织内部栅格
+ *  - 不复用原型里的 <aside>/<nav>/<main> 语义标签层级：这里 aside 与 nav 都在 shell 内，
+ *    保持与原实现一致的键盘可达性（router-link + aria-current）
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import {
-  Box,
-  Cpu,
-  Upload,
   Aim,
-  Odometer,
-  Setting,
-  Fold,
-  Expand,
-  ArrowDown,
-  UserFilled,
+  Box,
+  Collection,
+  Cpu,
+  DataLine,
+  Lock,
   Monitor,
+  Odometer,
+  Upload,
+  UserFilled,
+  ArrowDown,
   Moon,
   Sunny
 } from '@/components/icons'
@@ -35,105 +36,110 @@ const router = useRouter()
 const auth = useAuthStore()
 const app = useAppStore()
 
-interface MenuItem {
+type Role = 'admin' | 'developer' | 'viewer'
+
+interface NavItem {
   path: string
   title: string
   icon: unknown
-  roles?: Array<'admin' | 'developer' | 'viewer'>
-  /** 依赖的外部能力（后端 SPI 未配置时隐藏入口） */
+  roles?: Role[]
+  /** 外部能力未配置时隐藏 */
   capability?: 'registry' | 'serviceList' | 'apiDoc'
-  children?: MenuItem[]
+  /** 右侧计数（仅展示有真实数据来源的项） */
+  count?: () => number | string
 }
 
-const menus: MenuItem[] = [
-  { path: '/monitor', title: '仪表盘', icon: Odometer },
-  { path: '/service', title: '服务管理', icon: Box },
-  { path: '/tool', title: '工具', icon: Cpu },
-  { path: '/yapi', title: '接口导入', icon: Upload, roles: ['developer'] },
-  { path: '/debug', title: '在线调试', icon: Aim, roles: ['developer'] },
+interface NavSection {
+  label: string
+  items: NavItem[]
+}
+
+const sections: NavSection[] = [
   {
-    path: '/system',
-    title: '系统管理',
-    icon: Setting,
-    roles: ['admin'],
-    children: [
-      { path: '/system/user', title: '用户管理', icon: UserFilled, roles: ['admin'] },
+    label: '观测',
+    items: [
+      { path: '/monitor', title: '仪表盘', icon: Odometer },
+      { path: '/calls', title: '调用日志', icon: DataLine }
+    ]
+  },
+  {
+    label: '配置',
+    items: [
+      { path: '/service', title: '服务管理', icon: Box },
+      { path: '/tool', title: '工具', icon: Collection },
+      { path: '/yapi', title: '接口导入', icon: Upload, roles: ['developer'] }
+    ]
+  },
+  {
+    label: '运维',
+    items: [
+      {
+        path: '/system/instance',
+        title: '网关实例',
+        icon: Cpu,
+        roles: ['admin'],
+        count: () => app.instances.length || ''
+      },
+      { path: '/debug', title: '在线调试', icon: Aim, roles: ['developer'] }
+    ]
+  },
+  {
+    label: '系统',
+    items: [
+      { path: '/system/tenant', title: '租户与密钥', icon: Lock, roles: ['admin'] },
       { path: '/system/audit', title: '审计日志', icon: Monitor, roles: ['admin'] },
-      { path: '/system/instance', title: '网关实例', icon: Cpu, roles: ['admin'] }
+      { path: '/system/user', title: '用户管理', icon: UserFilled, roles: ['admin'] }
     ]
   }
 ]
 
-const visibleMenus = computed(() =>
-  menus
-    .filter((m) => !m.roles || auth.hasRole(m.roles))
-    .filter((m) => !m.capability || app.capabilityAvailable(m.capability))
-    .map((m) => ({
-      ...m,
-      children: m.children?.filter((c) => !c.roles || auth.hasRole(c.roles))
+const visibleSections = computed(() =>
+  sections
+    .map((s) => ({
+      label: s.label,
+      items: s.items
+        .filter((m) => !m.roles || auth.hasRole(m.roles))
+        .filter((m) => !m.capability || app.capabilityAvailable(m.capability))
     }))
+    .filter((s) => s.items.length > 0)
 )
 
 const activePath = computed(() => {
   const p = route.path
   if (p.startsWith('/monitor')) return '/monitor'
+  if (p.startsWith('/calls')) return '/calls'
   if (p.startsWith('/yapi')) return '/yapi'
   if (p.startsWith('/tool') || p.includes('/tool/')) return '/tool'
   if (p.startsWith('/service')) return '/service'
+  if (p.startsWith('/debug')) return '/debug'
   if (p.startsWith('/system/user')) return '/system/user'
   if (p.startsWith('/system/audit')) return '/system/audit'
+  if (p.startsWith('/system/tenant')) return '/system/tenant'
   if (p.startsWith('/system/instance')) return '/system/instance'
   return p
 })
 
+/** 当前页所属分区，用于面包屑「观测 / 仪表盘」 */
+const currentSection = computed(
+  () => visibleSections.value.find((s) => s.items.some((i) => i.path === activePath.value))?.label ?? '星枢'
+)
+const pageTitle = computed(() => (route.meta.title as string) || '')
+
 const isProd = computed(() => auth.envTag === 'PROD')
 
-/* ---- 一级菜单折叠：组头点击展开/收起；含当前路由的组自动展开 ---- */
-const openGroups = ref<Set<string>>(new Set())
-const isGroupOpen = (m: MenuItem) => openGroups.value.has(m.path)
-const isGroupActive = (m: MenuItem) => !!m.children?.some((c) => c.path === activePath.value)
-function openGroup(path: string) {
-  if (openGroups.value.has(path)) return
-  const s = new Set(openGroups.value)
-  s.add(path)
-  openGroups.value = s
-}
-function toggleGroup(m: MenuItem) {
-  // 侧栏折叠（仅图标）态：先展开侧栏并展开该组
-  if (app.sidebarCollapsed) {
-    app.toggleSidebar()
-    openGroup(m.path)
-    return
-  }
-  if (isGroupOpen(m)) {
-    const s = new Set(openGroups.value)
-    s.delete(m.path)
-    openGroups.value = s
-  } else {
-    openGroup(m.path)
-  }
-}
-// 路由进入某组时确保该组展开（含直达子路由、刷新场景）
-watch(
-  activePath,
-  () => {
-    const g = visibleMenus.value.find((m) => m.children?.length && isGroupActive(m))
-    if (g) openGroup(g.path)
-  },
-  { immediate: true }
-)
-
-/* 明暗主题：状态与持久化在 composables/theme.ts，登录页共用同一份 */
 const { isDark, toggleTheme } = useTheme()
 
-/* 窄屏自动折叠侧栏（<1280）：跟随视口变化，而不是只在挂载时判断一次 */
-const narrowQuery = window.matchMedia('(max-width: 1279px)')
-function syncSidebarForViewport(narrow: boolean) {
-  if (narrow && !app.sidebarCollapsed) app.toggleSidebar()
-}
-function onNarrowChange(e: MediaQueryListEvent) {
-  syncSidebarForViewport(e.matches)
-}
+const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === app.instances.length)
+const healthText = computed(() => {
+  const total = app.instances.length
+  if (!total) return '暂无实例'
+  return app.onlineCount === total ? `全部正常` : `${app.onlineCount}/${total} 在线`
+})
+
+/** 健康条：每个实例一格，绿灯=在线，暗红=离线 */
+const healthSegments = computed(() =>
+  app.instances.map((i) => (i.status === 'ENABLED' ? 'ok' : 'bad'))
+)
 
 onMounted(() => {
   auth.ensureConfig().catch(() => {
@@ -141,10 +147,7 @@ onMounted(() => {
   })
   app.loadInstances()
   app.loadCapabilities()
-  syncSidebarForViewport(narrowQuery.matches)
-  narrowQuery.addEventListener('change', onNarrowChange)
 })
-onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
 
 const pwdVisible = ref(false)
 
@@ -153,148 +156,104 @@ async function onLogout() {
   await auth.logout()
   if (mode === 'sso') {
     markLoggedOut()
-    // 跳 CAS 登出，注销 SSO 会话；service 参数在 CAS 开启 followServiceRedirects 时生效
     const cfg = await fetchAuthConfig()
     const back = encodeURIComponent(`${location.origin}/sso/callback`)
     location.href = `${cfg.ssoUrl}/logout?service=${back}`
     return
   }
   if (mode === 'none') {
-    // 免认证模式没有会话可清，刷新即可
     location.reload()
     return
   }
   router.replace('/login')
 }
 
-const healthText = computed(() => {
-  const total = app.instances.length
-  const online = app.onlineCount
-  if (!total) return '暂无实例'
-  return online === total ? '网关正常' : `实例 ${online}/${total}`
+const initials = computed(() => {
+  const n = auth.user?.name || auth.user?.email || '星'
+  return n.slice(0, 1).toUpperCase()
 })
-const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === app.instances.length)
 </script>
 
 <template>
-  <div class="shell" :class="{ 'is-prod': isProd, collapsed: app.sidebarCollapsed }">
-    <!-- 悬浮侧栏：拉通全高的独立面板，品牌区收进面板内（左上角不再悬空） -->
-    <aside class="sidebar">
-      <div class="sidebar-head">
-        <BrandMark :size="28" />
-        <template v-if="!app.sidebarCollapsed">
-          <div class="brand-text">
-            <span class="brand-name">星枢</span>
-            <span class="brand-sub">MCP Gateway Console</span>
-          </div>
-          <span class="env-badge" :class="isProd ? 'env-prod' : 'env-test'">{{ auth.envTag }}</span>
-        </template>
-      </div>
-      <nav class="menu" aria-label="主导航">
-          <template v-for="m in visibleMenus" :key="m.path">
-            <!-- 含子菜单：一级可折叠 -->
-            <div v-if="m.children?.length" class="menu-group" :class="{ open: isGroupOpen(m) }">
-              <button
-                type="button"
-                class="menu-item group-title"
-                :class="{ 'is-active-group': isGroupActive(m) }"
-                :title="m.title"
-                :aria-expanded="isGroupOpen(m)"
-                @click="toggleGroup(m)"
-              >
-                <el-icon><component :is="m.icon" /></el-icon>
-                <template v-if="!app.sidebarCollapsed">
-                  <span class="group-label">{{ m.title }}</span>
-                  <el-icon class="group-arrow"><ArrowDown /></el-icon>
-                </template>
-              </button>
-              <!-- inert：收起态下链接仍在 DOM 里，必须移出 Tab 序列，否则焦点会钻进不可见项 -->
-              <div v-if="!app.sidebarCollapsed" class="submenu">
-                <div class="submenu-inner" :inert="!isGroupOpen(m)">
-                  <router-link
-                    v-for="c in m.children"
-                    :key="c.path"
-                    :to="c.path"
-                    class="menu-item sub"
-                    :class="{ active: activePath === c.path }"
-                    :title="c.title"
-                    :aria-current="activePath === c.path ? 'page' : undefined"
-                  >
-                    <el-icon><component :is="c.icon" /></el-icon>
-                    <span>{{ c.title }}</span>
-                  </router-link>
-                </div>
-              </div>
-            </div>
-            <!-- 单级 -->
-            <router-link
-              v-else
-              :to="m.path"
-              class="menu-item"
-              :class="{ active: activePath === m.path }"
-              :title="m.title"
-              :aria-current="activePath === m.path ? 'page' : undefined"
-            >
-              <el-icon><component :is="m.icon" /></el-icon>
-              <span v-if="!app.sidebarCollapsed">{{ m.title }}</span>
-            </router-link>
-          </template>
-        </nav>
-        <!-- 侧栏底部：网关健康摘要 -->
-        <div class="sidebar-footer">
-          <span class="health" :class="{ ok: healthOk }">
-            <i class="dot"></i>
-            <span v-if="!app.sidebarCollapsed">{{ healthText }}</span>
-          </span>
+  <div class="shell" :class="{ 'is-prod': isProd }">
+    <aside class="side">
+      <div class="brand">
+        <BrandMark :size="26" />
+        <div class="brand-text">
+          <b>星枢</b>
+          <small>MCP GATEWAY</small>
         </div>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <template v-for="s in visibleSections" :key="s.label">
+          <p class="nav-sec">{{ s.label }}</p>
+          <router-link
+            v-for="m in s.items"
+            :key="m.path"
+            :to="m.path"
+            class="nav-i"
+            :class="{ on: activePath === m.path }"
+            :title="m.title"
+            :aria-current="activePath === m.path ? 'page' : undefined"
+          >
+            <el-icon class="nav-ico"><component :is="m.icon" /></el-icon>
+            <span class="nav-lb">{{ m.title }}</span>
+            <span v-if="m.count?.()" class="nav-n">{{ m.count?.() }}</span>
+          </router-link>
+        </template>
+      </nav>
+
+      <div class="side-foot">
+        <div class="row">
+          <span>网关健康</span>
+          <b :class="{ ok: healthOk }">{{ healthText }}</b>
+        </div>
+        <div class="bar">
+          <i v-for="(s, idx) in healthSegments" :key="idx" :class="s"></i>
+          <i v-if="!healthSegments.length" class="none"></i>
+        </div>
+        <small>{{ app.instances.length || '--' }} 个实例 · 10s 刷新</small>
+      </div>
     </aside>
 
     <div class="main">
-      <!-- 顶栏 56px：只覆盖内容区，透明浮于画布 -->
-      <header class="topbar">
-        <button
-          type="button"
-          class="brand-toggle"
-          :aria-label="app.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
-          :aria-expanded="!app.sidebarCollapsed"
-          @click="app.toggleSidebar()"
-        >
-          <el-icon><Expand v-if="app.sidebarCollapsed" /><Fold v-else /></el-icon>
-        </button>
-        <div class="topbar-right">
-          <span class="instance-summary mono">
-            <i class="dot" :class="{ ok: healthOk }"></i> 实例 {{ app.onlineCount }}/{{ app.instances.length || '--' }}
-          </span>
-          <el-tooltip :content="isDark ? '切换到亮色' : '切换到暗色'" placement="bottom">
-            <button
-              type="button"
-              class="theme-toggle"
-              :aria-label="isDark ? '切换到亮色主题' : '切换到暗色主题'"
-              :aria-pressed="isDark"
-              @click="toggleTheme()"
-            >
-              <el-icon><Sunny v-if="isDark" /><Moon v-else /></el-icon>
-            </button>
-          </el-tooltip>
-          <el-dropdown trigger="click">
-            <button type="button" class="user-entry" aria-haspopup="menu" aria-label="用户菜单">
-              <el-icon><UserFilled /></el-icon>
-              {{ auth.user?.name || auth.user?.email || '--' }}
-              <el-icon><ArrowDown /></el-icon>
-            </button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item disabled>{{ auth.user?.department || '--' }}</el-dropdown-item>
-                <el-dropdown-item disabled>角色：{{ auth.roles.join(', ') || '--' }}</el-dropdown-item>
-                <el-dropdown-item v-if="auth.mode === 'local'" divided @click="pwdVisible = true">修改密码</el-dropdown-item>
-                <el-dropdown-item :divided="auth.mode !== 'local'" @click="onLogout">退出登录</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+      <header class="top">
+        <div class="crumb">
+          {{ currentSection }} <span class="sep">/</span> <b>{{ pageTitle }}</b>
         </div>
+        <div class="live"><i></i>实时 · 10s</div>
+        <span class="env" :class="isProd ? 'prod' : 'test'"><i></i>{{ auth.envTag }}</span>
+        <span class="div"></span>
+        <el-tooltip :content="isDark ? '切换到亮色' : '切换到暗色'" placement="bottom">
+          <button
+            type="button"
+            class="icon-btn"
+            :aria-label="isDark ? '切换到亮色主题' : '切换到暗色主题'"
+            :aria-pressed="isDark"
+            @click="toggleTheme()"
+          >
+            <el-icon><Sunny v-if="isDark" /><Moon v-else /></el-icon>
+          </button>
+        </el-tooltip>
+        <el-dropdown trigger="click">
+          <button type="button" class="user-entry" aria-haspopup="menu" aria-label="用户菜单">
+            <span class="avatar">{{ initials }}</span>
+            <span class="who">{{ auth.user?.name || auth.user?.email || '--' }}</span>
+            <el-icon class="caret"><ArrowDown /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item disabled>{{ auth.user?.department || '--' }}</el-dropdown-item>
+              <el-dropdown-item disabled>角色：{{ auth.roles.join(', ') || '--' }}</el-dropdown-item>
+              <el-dropdown-item v-if="auth.mode === 'local'" divided @click="pwdVisible = true">修改密码</el-dropdown-item>
+              <el-dropdown-item :divided="auth.mode !== 'local'" @click="onLogout">退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </header>
 
-      <!-- 内容区：表格密度偏好（紧凑档）在布局层统一挂载，element.scss 的 .table-compact 规则由此生效 -->
+      <!-- 表格密度偏好（紧凑档）在布局层统一挂载，element.scss 的 .table-compact 规则由此生效 -->
       <main class="content" :class="{ 'table-compact': app.tableDensity === 'compact' }">
         <RouterView v-slot="{ Component }">
           <transition name="page-fade" mode="out-in">
@@ -315,7 +274,7 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
   position: relative;
   background: var(--bg-canvas);
 }
-/* PROD 环境：顶栏 2px danger 色条（防误操作） */
+/* PROD：顶栏 2px 色条（防误操作） */
 .shell.is-prod::before {
   content: '';
   position: absolute;
@@ -327,270 +286,303 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
   z-index: 10;
 }
 
-/* ===== 顶栏 ===== */
-/* 顶栏并入"画布系"：透明无底边线，与悬浮侧栏、浮空卡片同一语言 */
-.topbar {
-  height: var(--topbar-height);
+/* ===== 侧栏 ===== */
+.side {
+  width: 200px;
   flex-shrink: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--space-6);
-  background: transparent;
+  flex-direction: column;
+  background: var(--side-bg);
+  border-right: 1px solid var(--border-default);
+  padding: 0 10px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
 }
-/* 侧栏头部：品牌区与顶栏同高，形成贯穿的顶部视觉横轴 */
-.sidebar-head {
+
+.brand {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  height: var(--topbar-height);
+  gap: 9px;
+  padding: 16px 6px;
+  border-bottom: 1px solid var(--border-default);
   flex-shrink: 0;
-  padding: 0 var(--space-4);
-  font-weight: 600;
-}
-.collapsed .sidebar-head {
-  justify-content: center;
-  padding: 0;
 }
 .brand-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  flex: 1;
 }
-.brand-name {
-  font-size: var(--text-base);
+.brand-text b {
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  font-weight: 600;
   line-height: 1.3;
-  letter-spacing: -0.01em;
 }
-/* 顶栏与菜单里的可点项统一用 <button>：键盘可达、可带 aria-*；样式与原来的 span 保持一致 */
-.brand-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  font-size: 18px;
-  cursor: pointer;
-  color: var(--text-secondary);
-  transition:
-    background var(--duration-hover) var(--ease-out-expo),
-    color var(--duration-hover) var(--ease-out-expo);
-}
-.brand-toggle:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
-}
-.brand-sub {
-  font-size: var(--text-xs);
-  font-weight: 500;
-  letter-spacing: 0.02em;
+.brand-text small {
+  font-size: 10px;
+  letter-spacing: 0.06em;
   color: var(--text-tertiary);
+  font-family: var(--font-mono);
+}
+
+.nav {
+  flex: 1;
+  padding-top: 2px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.nav-sec {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  letter-spacing: 0.12em;
+  padding: 12px 8px 5px;
   white-space: nowrap;
 }
-
-.env-badge {
-  height: 20px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  font-size: var(--text-xs);
-  line-height: 20px;
-  font-weight: 500;
-}
-.env-test {
-  color: var(--success-text);
-  background: var(--success-subtle);
-}
-.env-prod {
-  color: var(--danger-text);
-  background: var(--danger-subtle);
-}
-.topbar-right {
+.nav-i {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-6);
-  font-size: var(--text-sm);
+  gap: 8px;
+  height: 31px;
+  padding: 0 8px;
+  margin-bottom: 1px;
+  border-radius: 5px;
   color: var(--text-secondary);
-}
-.instance-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-  display: inline-block;
-}
-.dot.ok {
-  background: var(--success);
-}
-.user-entry {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-  color: var(--text-primary);
-}
-.user-entry:hover {
-  color: var(--accent-text);
-}
-/* 明暗主题开关：32px 方形图标按钮，hover 出圆角底 */
-.theme-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  font-size: 17px;
-  cursor: pointer;
-  color: var(--text-secondary);
+  font-size: 12.5px;
+  text-decoration: none;
+  white-space: nowrap;
   transition:
     background var(--duration-hover) var(--ease-out-expo),
     color var(--duration-hover) var(--ease-out-expo);
 }
-.theme-toggle:hover {
+.nav-i:hover {
   background: var(--bg-subtle);
   color: var(--text-primary);
 }
+.nav-i.on {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
+.nav-i.on::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 0 2px 2px 0;
+}
+.nav-ico {
+  font-size: 15px;
+  flex: 0 0 auto;
+  opacity: 0.9;
+}
+.nav-lb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nav-n {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+.nav-i.on .nav-n {
+  color: var(--accent-text);
+}
 
-/* ===== 右侧主列：顶栏 + 内容 ===== */
+.side-foot {
+  border-top: 1px solid var(--border-default);
+  padding: 12px 6px 14px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.side-foot .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.side-foot b {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.side-foot b.ok {
+  color: var(--success-text);
+}
+.bar {
+  height: 3px;
+  background: var(--bg-subtle);
+  border-radius: 2px;
+  display: flex;
+  gap: 2px;
+  overflow: hidden;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  flex: 1;
+  background: var(--border-control);
+}
+.bar i.ok {
+  background: var(--success);
+}
+.bar i.bad {
+  background: var(--danger);
+}
+.bar i.none {
+  background: var(--border-default);
+}
+.side-foot small {
+  display: block;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  margin-top: 8px;
+}
+
+/* ===== 顶栏 ===== */
 .main {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-/* 侧栏去卡片化：与画布同面、贴边，只用一根发丝线立界。
- * 结构靠留白与字重分区，不再用"悬浮面板"的边框 + 投影。 */
-.sidebar {
-  width: var(--sidebar-width);
+.top {
+  height: 52px;
   flex-shrink: 0;
-  background: var(--bg-canvas);
-  border-right: 1px solid var(--border-default);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  transition: width var(--duration-page) var(--ease-out-expo);
-}
-.collapsed .sidebar {
-  width: var(--sidebar-width-collapsed);
-}
-.menu {
-  flex: 1;
-  padding: var(--space-3) 0;
-  overflow-y: auto;
-}
-.menu-item {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  width: calc(100% - var(--space-2) * 2); /* button 复位：与 a 同宽 */
-  height: 38px;
-  padding: 0 var(--space-3);
-  margin: 1px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  font: inherit;
-  font-size: var(--text-base); /* 导航比正文更重：15px，缩到 13px 会显得字形发虚 */
-  text-align: left;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  transition:
-    background var(--duration-hover) var(--ease-out-expo),
-    color var(--duration-hover) var(--ease-out-expo);
+  gap: 14px;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--border-default);
+  background: color-mix(in srgb, var(--bg-canvas) 92%, transparent);
+  backdrop-filter: blur(8px);
+  position: sticky;
+  top: 0;
+  z-index: 5;
 }
-.menu-item .el-icon {
-  font-size: 17px;
-}
-.menu-item:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
-}
-/* 当前项：纯色块标记，无高光无投影；选中靠"底 + 字重 + 字色"三件事同时发生 */
-.menu-item.active {
-  background: var(--accent-subtle);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-.menu-item.sub {
-  padding-left: var(--space-8);
-}
-.group-title {
-  cursor: pointer;
-  font-weight: 500;
+.crumb {
+  font-size: 12px;
   color: var(--text-tertiary);
-}
-.group-title:hover {
-  color: var(--text-primary);
-}
-/* 组内当前路由时，组头轻提示（不强填充，避免与子项高亮打架） */
-.group-title.is-active-group {
-  color: var(--accent-text);
-}
-.group-label {
-  flex: 1;
-  min-width: 0;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.group-arrow {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  transition: transform var(--duration-hover) var(--ease-out-expo);
+.crumb .sep {
+  margin: 0 2px;
 }
-.menu-group.open .group-arrow {
-  transform: rotate(180deg);
+.crumb b {
+  color: var(--text-primary);
+  font-weight: 500;
 }
-/* 子菜单展开/收起动画：grid 0fr→1fr，无需量高 */
-.submenu {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.28s var(--ease-out-expo);
-}
-.menu-group.open .submenu {
-  grid-template-rows: 1fr;
-}
-.submenu-inner {
-  min-height: 0;
-  overflow: hidden;
-}
-.sidebar-footer {
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border-default);
-  font-size: var(--text-xs);
+.live {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
-/* 侧栏底部是状态摘要，不是告警位：正常用 success，未知/降级用三级灰。
- * 默认套 warning 黄会让"网关正常"看起来像黄色警告。 */
-.health {
+.live i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 16%, transparent);
+}
+.env {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
-.health.ok {
+.env i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.env.prod {
+  border-color: color-mix(in oklab, var(--danger) 45%, transparent);
+  background: var(--danger-subtle);
+  color: var(--danger-text);
+}
+.env.test {
+  border-color: color-mix(in oklab, var(--success) 40%, transparent);
+  background: var(--success-subtle);
   color: var(--success-text);
 }
-.health .dot {
-  background: currentColor;
+.div {
+  width: 1px;
+  height: 20px;
+  background: var(--border-default);
+}
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 15px;
+  cursor: pointer;
+}
+.icon-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+.user-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.user-entry:hover {
+  color: var(--text-primary);
+}
+.avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--accent) 28%, var(--bg-subtle));
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.who {
+  font-size: 12px;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.caret {
+  font-size: 11px;
+  color: var(--text-tertiary);
 }
 
 .content {
@@ -598,5 +590,39 @@ const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === 
   min-width: 0;
   overflow-y: auto;
   background: var(--bg-canvas);
+  padding: 18px 22px 26px;
+}
+
+/* 窄屏：侧栏收成图标轨，靠 title 补语义 */
+@media (max-width: 1080px) {
+  .side {
+    width: 56px;
+    padding: 0 7px;
+  }
+  .brand {
+    justify-content: center;
+    padding: 16px 0;
+  }
+  .brand-text,
+  .nav-sec,
+  .nav-lb,
+  .nav-n,
+  .side-foot .row,
+  .side-foot small {
+    display: none;
+  }
+  .nav-i {
+    justify-content: center;
+    padding: 0;
+  }
+  .nav-i.on::before {
+    left: -7px;
+  }
+  .side-foot {
+    padding: 10px 0 14px;
+  }
+  .content {
+    padding: 14px;
+  }
 }
 </style>
