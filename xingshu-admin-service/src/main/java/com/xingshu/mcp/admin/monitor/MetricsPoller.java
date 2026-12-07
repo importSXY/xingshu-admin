@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 实例指标轮询器（03 篇 §7）：
@@ -28,14 +29,20 @@ public class MetricsPoller {
     private final GatewayInstanceService instanceService;
     private final GatewayInternalClient internalClient;
     private final InstanceSnapshotHolder holder;
+    private final ConsumerStatService consumerStatService;
     private final ExecutorService executor;
+    /** 消费端落库失败告警节流（避免未建表时每 10s 刷一条 WARN）。 */
+    private final AtomicLong lastConsumerStatWarnAt = new AtomicLong(0);
+    private static final long CONSUMER_STAT_WARN_INTERVAL_MS = 5 * 60_000L;
 
     public MetricsPoller(GatewayInstanceService instanceService,
                          GatewayInternalClient internalClient,
-                         InstanceSnapshotHolder holder) {
+                         InstanceSnapshotHolder holder,
+                         ConsumerStatService consumerStatService) {
         this.instanceService = instanceService;
         this.internalClient = internalClient;
         this.holder = holder;
+        this.consumerStatService = consumerStatService;
         this.executor = Executors.newFixedThreadPool(4, r -> {
             Thread t = new Thread(r, "gateway-metrics-poller");
             t.setDaemon(true);
@@ -76,6 +83,27 @@ public class MetricsPoller {
             holder.recordTools(instance.getId(), extractToolNames(internalClient.fetchTools(instance)));
         } catch (Exception e) {
             log.debug("实例 [{}] 工具清单拉取失败: {}", instance.getBaseUrl(), e.getMessage());
+        }
+        // 消费端活跃度同样是展示辅助信息，旧版网关没有该端点时静默跳过
+        JsonNode consumers = null;
+        try {
+            consumers = internalClient.fetchConsumers(instance);
+            holder.recordConsumers(instance.getId(), consumers);
+        } catch (Exception e) {
+            log.debug("实例 [{}] 消费端快照拉取失败: {}", instance.getBaseUrl(), e.getMessage());
+        }
+        // 落库与展示解耦：写库失败只告警，不影响内存快照与在线判定；
+        // 未执行升级脚本时每轮都会失败，因此同类告警 5 分钟内只打一次
+        if (consumers != null) {
+            try {
+                consumerStatService.record(instance.getId(), consumers);
+            } catch (Exception e) {
+                long now = System.currentTimeMillis();
+                if (now - lastConsumerStatWarnAt.getAndSet(now) > CONSUMER_STAT_WARN_INTERVAL_MS) {
+                    log.warn("实例 [{}] 消费端统计落库失败（检查是否已执行 sql/upgrade-04-consumer-stats.sql）: {}",
+                            instance.getBaseUrl(), e.getMessage());
+                }
+            }
         }
     }
 

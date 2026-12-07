@@ -13,7 +13,7 @@ import { systemApi } from '@/api/system'
 import { monitorApi } from '@/api/monitor'
 import { useAppStore } from '@/stores/app'
 import { display, formatNumber, relativeTime, timeText } from '@/utils/format'
-import type { GatewayInstance, InstanceMetrics, MonitorOverview } from '@/types'
+import type { ConsumerView, GatewayInstance, InstanceMetrics, MonitorOverview } from '@/types'
 
 const app = useAppStore()
 const loading = ref(true)
@@ -23,6 +23,9 @@ const loadError = ref('')
 const rows = ref<GatewayInstance[]>([])
 const metrics = ref<InstanceMetrics[]>([])
 const overview = ref<MonitorOverview | null>(null)
+/** 消费端（MCP 客户端）活跃度：由网关采集、经 /monitor/consumers 聚合 */
+const consumers = ref<ConsumerView[]>([])
+const consumerTotal = ref(0)
 /** 运行态接口拉取失败：运行态列降级为 --，避免误报「离线」 */
 const runtimeFailed = ref(false)
 const lastRefresh = ref('')
@@ -40,9 +43,18 @@ async function load(silent = false) {
   }
   try {
     runtimeFailed.value = false
-    const [ins, ov] = await Promise.all([monitorApi.instances(), monitorApi.overview()])
+    const [ins, ov, cs] = await Promise.all([
+      monitorApi.instances(),
+      monitorApi.overview(),
+      // 旧版网关 / 后端无该接口时静默降级，不影响拓扑主体
+      monitorApi.consumers().catch(() => null)
+    ])
     metrics.value = ins ?? []
     overview.value = ov
+    if (cs) {
+      consumers.value = cs.items ?? []
+      consumerTotal.value = cs.total ?? (cs.items ?? []).length
+    }
     await app.loadInstances(true)
   } catch {
     runtimeFailed.value = true
@@ -127,73 +139,207 @@ const groups = computed(() =>
   [...(overview.value?.services ?? [])].sort((a, b) => b.calls - a.calls).slice(0, 5)
 )
 
-/* ---- 拓扑：控制面 → 网关 → 分组 → 消费端 ---- */
-const gwNodes = computed(() =>
-  rows.value.map((r) => {
-    const s = statusOf(r)
-    return {
-      id: r.id,
-      name: r.name,
+/* ---- 拓扑：控制面 → 网关实例 → 实例自有工具分组 → 消费端 ----
+ * 每个实例只连自己 serviceList / 已注册工具里的分组，链路按实例着色，
+ * 避免把所有实例的工具汇总成一份「公共分组」而看不出归属。 */
+type GwTone = 'ok' | 'bad' | 'dim'
+interface TopoCard {
+  service: string
+  toolCount: number
+  toolText: string
+  toolsText: string
+  callsText: string
+  rate: number
+  rateText: string
+  tone: string
+  top: number
+}
+interface TopoSection {
+  id: number
+  name: string
+  label: string
+  tone: GwTone
+  color: string
+  serviceCount: number
+  toolCount: number
+  toolLabel: string
+  toolsTitle: string
+  top: number
+  height: number
+  center: number
+  emptyTop: number
+  cards: TopoCard[]
+}
+
+const TOPO_COLORS = ['var(--topo-1)', 'var(--topo-2)', 'var(--topo-3)', 'var(--topo-4)']
+/** 卡片布局常量：与 .grp 的固定高度、.sec 标题高度保持一致 */
+const CARD_H = 62
+const CARD_GAP = 8
+const SEC_HEAD_H = 18
+const SEC_HEAD_GAP = 7
+const SEC_GAP = 18
+
+function rateTone(rate: number): string {
+  return rate >= 99.5 ? 'var(--success)' : rate >= 95 ? 'var(--warning)' : 'var(--danger)'
+}
+
+const topoLayout = computed(() => {
+  const sections: TopoSection[] = []
+  let cursor = 0
+  rows.value.forEach((row, i) => {
+    const m = runtime(row.id)
+    const s = statusOf(row)
+    // 优先用实例自己的服务视图；旧后端无 services 字段时退回 serviceList（工具数未知）
+    const source = m?.services?.length
+      ? m.services
+      : (m?.serviceList ?? []).map((name) => ({ service: name, toolCount: 0, tools: [], calls: 0, successRate: 100 }))
+    const cards: TopoCard[] = [...source]
+      .sort((a, b) => b.calls - a.calls || a.service.localeCompare(b.service))
+      .map((svc) => {
+        const rateText = svc.successRate >= 100 ? '100' : svc.successRate.toFixed(1)
+        // 条形颜色按展示值判定，避免 99.46 显示为 99.5 却仍算作告警
+        const shown = Number(rateText)
+        return {
+          service: svc.service,
+          toolCount: svc.toolCount ?? 0,
+          toolText: svc.toolCount ? `${svc.toolCount} 工具` : '-- 工具',
+          toolsText: svc.tools?.length ? `工具：${svc.tools.join('、')}` : '工具清单未回读（/internal/gateway/tools）',
+          callsText: formatNumber(svc.calls ?? 0),
+          rate: Math.max(0, Math.min(100, svc.successRate ?? 100)),
+          rateText,
+          tone: rateTone(shown),
+          top: 0
+        }
+      })
+    const top = cursor
+    const headTotal = SEC_HEAD_H + SEC_HEAD_GAP
+    cards.forEach((card, idx) => {
+      card.top = top + headTotal + idx * (CARD_H + CARD_GAP)
+    })
+    const height = cards.length
+      ? headTotal + cards.length * CARD_H + (cards.length - 1) * CARD_GAP
+      : headTotal + 34
+    const toolCount = cards.reduce((sum, c) => sum + c.toolCount, 0)
+    sections.push({
+      id: row.id,
+      name: row.name,
       label: s === 'UNKNOWN' ? '--' : s,
-      tone: s === 'ONLINE' ? 'ok' : s === 'OFFLINE' ? 'bad' : 'dim'
-    }
+      tone: s === 'ONLINE' ? 'ok' : s === 'OFFLINE' ? 'bad' : 'dim',
+      color: TOPO_COLORS[i % TOPO_COLORS.length],
+      serviceCount: cards.length,
+      toolCount,
+      toolLabel: toolCount ? `${toolCount} 工具` : '工具未回读',
+      toolsTitle: cards.length
+        ? cards.map((c) => `${c.service}（${c.toolCount} 个工具）`).join('\n')
+        : '尚未回读该实例的服务与工具清单',
+      top,
+      height,
+      center: top + height / 2,
+      emptyTop: top + headTotal,
+      cards
+    })
+    cursor = top + height + SEC_GAP
   })
-)
-const grpNodes = computed(() =>
-  groups.value.map((g) => {
-    const rateText = g.successRate >= 100 ? '100' : g.successRate.toFixed(1)
-    // 条形颜色按展示值判定，避免 99.46 显示为 99.5 却仍算作告警
-    const shown = Number(rateText)
+  const realH = sections.length ? cursor - SEC_GAP : 0
+  const contentH = Math.max(286, realH)
+  // 内容不足最小高度时整体居中，避免实例分组贴顶、与控制面/消费端错位
+  const offset = (contentH - realH) / 2
+  if (offset > 0) {
+    sections.forEach((sec) => {
+      sec.top += offset
+      sec.center += offset
+      sec.emptyTop += offset
+      sec.cards.forEach((card) => (card.top += offset))
+    })
+  }
+  return { sections, contentH }
+})
+/** 画布高度：内容高度 + 上下 padding，且不低于原型 318px */
+const topoHeight = computed(() => topoLayout.value.contentH + 32)
+/** 内容坐标（px）→ SVG 归一化 Y（viewBox 0 0 100 100，非等比拉伸） */
+function yPct(px: number): number {
+  const h = topoLayout.value.contentH
+  return h ? (px / h) * 100 : 0
+}
+
+/* ---- 拓扑：动态消费端（右侧） ----
+ * 来自 /monitor/consumers：网关按 X-MCP-Client / User-Agent + 来源地址识别客户端，
+ * 这里取最近活跃的前几个渲染成节点组，其余通过总数体现。 */
+const CON_CARD_H = 62
+const CON_GAP = 8
+/** 最多展示的消费端节点数：4 个仍能塞进最小画布高度（62*4 + 8*3 = 272 ≤ 286） */
+const MAX_CONSUMERS_SHOWN = 4
+
+const conNodes = computed(() => {
+  const list = consumers.value.slice(0, MAX_CONSUMERS_SHOWN)
+  const contentH = topoLayout.value.contentH
+  const totalH = list.length ? list.length * CON_CARD_H + (list.length - 1) * CON_GAP : 0
+  const start = Math.max(0, (contentH - totalH) / 2)
+  return list.map((c, i) => {
+    const top = start + i * (CON_CARD_H + CON_GAP)
+    const trend = c.trend ?? []
     return {
-      name: g.service,
-      calls: formatNumber(g.calls),
-      rate: Math.max(0, Math.min(100, g.successRate)),
-      rateText,
-      tone: shown >= 99.5 ? 'var(--success)' : shown >= 95 ? 'var(--warning)' : 'var(--danger)'
+      key: c.name,
+      name: c.name,
+      top,
+      center: top + CON_CARD_H / 2,
+      requestsText: formatNumber(c.requests ?? 0),
+      seenText: relativeTime(c.lastSeen),
+      active: Boolean(c.active),
+      title: [
+        c.userAgent ? `User-Agent：${c.userAgent}` : '',
+        c.address ? `来源：${c.address}` : '',
+        c.instances?.length ? `命中实例：${c.instances.join('、')}` : '',
+        c.endpoints?.length ? `端点：${c.endpoints.join('、')}` : '',
+        c.failures ? `累计失败：${c.failures}` : '',
+        // 趋势表近 7 天（无调用的日期后端补 0）
+        trend.length ? `近 7 天请求：${trend.map((p) => p.requests).join(' / ')}` : ''
+      ]
+        .filter(Boolean)
+        .join('\n')
     }
   })
-)
-const gwYs = computed(() =>
-  gwNodes.value.length ? gwNodes.value.map((_, i) => ((i + 0.5) / gwNodes.value.length) * 100) : []
-)
-const grpYs = computed(() =>
-  grpNodes.value.length ? grpNodes.value.map((_, i) => ((i + 0.5) / grpNodes.value.length) * 100) : []
-)
-/** 画布高度：装得下最多的一列，同时不低于原型 318px */
-const topoHeight = computed(() =>
-  Math.max(318, gwNodes.value.length * 45 + 40, grpNodes.value.length * 72 + 40)
-)
+})
+const activeConsumerCount = computed(() => consumers.value.filter((c) => c.active).length)
+/** 无消费端时占位节点与控制面/消费端同高居中，连线仍落在 50% */
+const emptyConTop = computed(() => Math.max(0, topoLayout.value.contentH / 2 - CON_CARD_H / 2))
 
 /* 列边界（与 .canvas 的 15/8/12/11/17/19/18% 栅格一一对应） */
 const X = { cp: 15, bus1: 19, gwL: 23, gwR: 35, bus2: 40.5, grpL: 46, grpR: 63, bus3: 72.5, con: 82 }
 const topoPaths = computed(() => {
-  const gys = gwYs.value
-  const rys = grpYs.value
-  const out: string[] = []
-  if (gys.length) {
-    out.push(`M${X.cp} 50 H${X.bus1}`)
-    out.push(`M${X.bus1} ${gys[0]} V${gys[gys.length - 1]}`)
-    if (gys[0] > 50) out.push(`M${X.bus1} 50 V${gys[0]}`)
-    if (gys[gys.length - 1] < 50) out.push(`M${X.bus1} 50 V${gys[gys.length - 1]}`)
-    gys.forEach((y) => out.push(`M${X.bus1} ${y} H${X.gwL}`))
+  const sections = topoLayout.value.sections
+  const out: Array<{ d: string; color?: string }> = []
+  const centers = sections.map((s) => yPct(s.center))
+  if (centers.length) {
+    out.push({ d: `M${X.cp} 50 H${X.bus1}` })
+    out.push({ d: `M${X.bus1} ${Math.min(...centers)} V${Math.max(...centers)}` })
+    if (Math.min(...centers) > 50) out.push({ d: `M${X.bus1} 50 V${Math.min(...centers)}` })
+    if (Math.max(...centers) < 50) out.push({ d: `M${X.bus1} 50 V${Math.max(...centers)}` })
+    sections.forEach((sec, i) => {
+      const cy = centers[i]
+      out.push({ d: `M${X.bus1} ${cy} H${X.gwL}`, color: sec.color })
+      if (!sec.cards.length) return
+      // 实例 → 自己的分组：在 bus2 上为该实例单独开一段竖线，不与其他实例共用
+      const cardYs = sec.cards.map((c) => yPct(c.top + CARD_H / 2))
+      out.push({ d: `M${X.gwR} ${cy} H${X.bus2}`, color: sec.color })
+      out.push({ d: `M${X.bus2} ${Math.min(cy, ...cardYs)} V${Math.max(cy, ...cardYs)}`, color: sec.color })
+      cardYs.forEach((y) => out.push({ d: `M${X.bus2} ${y} H${X.grpL}`, color: sec.color }))
+    })
   }
-  if (rys.length) {
-    if (gys.length) {
-      gys.forEach((y) => out.push(`M${X.gwR} ${y} H${X.bus2}`))
-      out.push(`M${X.bus2} ${Math.min(gys[0], rys[0])} V${Math.max(gys[gys.length - 1], rys[rys.length - 1])}`)
+  const cardYs = sections.flatMap((s) => s.cards.map((c) => yPct(c.top + CARD_H / 2)))
+  const conYs = conNodes.value.map((c) => yPct(c.center))
+  if (cardYs.length) {
+    cardYs.forEach((y) => out.push({ d: `M${X.grpR} ${y} H${X.bus3}` }))
+    // 汇聚总线的纵向范围要同时覆盖分组卡片与消费端节点，否则右侧连线会悬空
+    const busYs = conYs.length ? [...cardYs, ...conYs] : [...cardYs, 50]
+    out.push({ d: `M${X.bus3} ${Math.min(...busYs)} V${Math.max(...busYs)}` })
+    if (conYs.length) {
+      conYs.forEach((y) => out.push({ d: `M${X.bus3} ${y} H${X.con}` }))
     } else {
-      out.push(`M${X.cp} 50 H${X.bus2}`)
-      out.push(`M${X.bus2} ${Math.min(50, rys[0])} V${rys[rys.length - 1]}`)
+      out.push({ d: `M${X.bus3} 50 H${X.con}` })
     }
-    rys.forEach((y) => out.push(`M${X.bus2} ${y} H${X.grpL}`))
-    out.push(`M${X.grpR} 50 H${X.con}`)
-    out.push(`M${X.bus3} ${rys[0]} V${rys[rys.length - 1]}`)
-    if (rys[0] > 50) out.push(`M${X.bus3} 50 V${rys[0]}`)
-    if (rys[rys.length - 1] < 50) out.push(`M${X.bus3} 50 V${rys[rys.length - 1]}`)
-  } else if (gys.length) {
-    out.push(`M${X.gwR} 50 H${X.con}`)
-  } else {
-    out.push(`M${X.cp} 50 H${X.con}`)
+  } else if (!centers.length) {
+    out.push({ d: `M${X.cp} 50 H${X.con}` })
   }
   return out
 })
@@ -395,7 +541,7 @@ async function remove(row: GatewayInstance) {
     <div class="plan">
       <div class="ch pad">
         <h2>实时拓扑</h2>
-        <span class="hint">由运行时 serviceList 生成 · 轮询周期 10s</span>
+        <span class="hint">按实例拆分的工具分组 · 轮询周期 10s</span>
         <div class="r">
           <span class="st ok"><i></i>在线 {{ online }}</span>
           <span class="st bad"><i></i>未在线 {{ pending }}</span>
@@ -404,7 +550,14 @@ async function remove(row: GatewayInstance) {
       </div>
       <div class="canvas" :style="{ height: topoHeight + 'px' }">
         <svg class="links" viewBox="0 0 100 100" preserveAspectRatio="none" fill="none" aria-hidden="true">
-          <path v-for="(d, i) in topoPaths" :key="i" :d="d" stroke-width="1" vector-effect="non-scaling-stroke" />
+          <path
+            v-for="(p, i) in topoPaths"
+            :key="i"
+            :d="p.d"
+            :style="p.color ? { stroke: p.color } : undefined"
+            stroke-width="1"
+            vector-effect="non-scaling-stroke"
+          />
         </svg>
 
         <div class="lane col-cp">
@@ -415,48 +568,92 @@ async function remove(row: GatewayInstance) {
           </div>
         </div>
 
-        <div class="lane col-gw">
-          <div v-for="g in gwNodes" :key="g.id" class="gw" :class="{ bad: g.tone === 'bad' }">
-            <i
-              :style="{
-                background: g.tone === 'ok' ? 'var(--success)' : g.tone === 'bad' ? 'var(--danger)' : 'var(--c-dim)'
-              }"
-            ></i>
-            <span :title="g.name">{{ g.name }}</span>
-            <em :class="g.tone">{{ g.label }}</em>
+        <div class="lane col-gw abs">
+          <div
+            v-for="g in topoLayout.sections"
+            :key="g.id"
+            class="gw"
+            :class="{ bad: g.tone === 'bad' }"
+            :style="{ top: g.center - 22 + 'px', borderLeftColor: g.color }"
+            :title="g.toolsTitle"
+          >
+            <div class="r1">
+              <i
+                :style="{
+                  background: g.tone === 'ok' ? 'var(--success)' : g.tone === 'bad' ? 'var(--danger)' : 'var(--c-dim)'
+                }"
+              ></i>
+              <span :title="g.name">{{ g.name }}</span>
+              <em :class="g.tone">{{ g.label }}</em>
+            </div>
+            <div class="r2">{{ g.serviceCount }} 服务 · {{ g.toolLabel }}</div>
           </div>
-          <div v-if="!gwNodes.length" class="empty">暂未登记实例</div>
+          <div v-if="!topoLayout.sections.length" class="empty abs-hint">暂未登记实例</div>
         </div>
 
-        <div class="lane col-grp">
-          <div v-for="g in grpNodes" :key="g.name" class="grp">
-            <div class="t">
-              <b :title="g.name">{{ g.name }}</b>
-              <em>{{ g.calls }} 次</em>
+        <div class="lane col-grp abs">
+          <template v-for="g in topoLayout.sections" :key="g.id">
+            <div class="sec-tag" :style="{ top: g.top + 'px', '--sec-color': g.color }" :title="g.toolsTitle">
+              <i></i>
+              <span>{{ g.name }}</span>
+              <em>{{ g.toolLabel }}</em>
             </div>
-            <div class="d">成功率 {{ g.rateText }}%</div>
-            <div class="ln">
-              <i :style="{ width: g.rate + '%', background: g.tone }"></i>
+            <div
+              v-for="c in g.cards"
+              :key="c.service"
+              class="grp"
+              :style="{ top: c.top + 'px', borderLeftColor: g.color }"
+              :title="c.toolsText"
+            >
+              <div class="t">
+                <b :title="c.service">{{ c.service }}</b>
+                <em>{{ c.toolText }}</em>
+              </div>
+              <div class="d">{{ c.callsText }} 次 · 成功率 {{ c.rateText }}%</div>
+              <div class="ln">
+                <i :style="{ width: c.rate + '%', background: c.tone }"></i>
+              </div>
             </div>
-          </div>
-          <div v-if="!grpNodes.length" class="empty">暂无服务清单</div>
+            <div
+              v-if="!g.cards.length"
+              class="grp empty"
+              :style="{ top: g.emptyTop + 'px', borderLeftColor: g.color }"
+            >
+              尚未回读该实例的工具清单
+            </div>
+          </template>
+          <div v-if="!topoLayout.sections.length" class="empty abs-hint">暂无服务清单</div>
         </div>
 
-        <div class="lane col-con">
-          <div class="node data">
+        <div class="lane col-con abs">
+          <div
+            v-for="(c, i) in conNodes"
+            :key="c.key"
+            class="node data con"
+            :class="{ dim: !c.active }"
+            :style="{ top: c.top + 'px' }"
+            :title="c.title"
+          >
+            <div class="tg">{{ i === 0 ? `DATA CONSUMERS · ${consumerTotal}` : 'MCP CLIENT' }}</div>
+            <b :title="c.name">{{ c.name }}</b>
+            <div class="m">累计 {{ c.requestsText }} 次 · {{ c.seenText }}</div>
+          </div>
+          <div v-if="!conNodes.length" class="node data con empty-con" :style="{ top: emptyConTop + 'px' }">
             <div class="tg">DATA CONSUMERS</div>
-            <b>Agent 客户端</b>
-            <div class="m">
-              Streamable HTTP<br />
-              最近刷新 {{ lastRefresh ? timeText(lastRefresh) : '--' }}
-            </div>
+            <b>暂无消费端调用</b>
+            <div class="m">等待 MCP 客户端接入 · {{ lastRefresh ? relativeTime(lastRefresh) : '--' }}</div>
           </div>
         </div>
       </div>
       <div class="legend">
         <span><i class="lg-dot ok"></i>在线实例</span>
         <span><i class="lg-dot bad"></i>未在线（离线 / 禁用）</span>
-        <span><span class="ln"></span>控制面下发 / 数据面暴露</span>
+        <span class="lg-byi">链路按实例着色</span>
+        <span class="lg-byi">消费端 {{ consumerTotal }} 个 · 活跃 {{ activeConsumerCount }}</span>
+        <span v-for="g in topoLayout.sections" :key="g.id" class="lg-inst">
+          <i class="lg-dot" :style="{ background: g.color }"></i>{{ g.name }}
+          <span class="mono">{{ g.toolLabel }}</span>
+        </span>
         <span class="mono" style="margin-left: auto">
           实例 {{ total }} · 服务 {{ serviceNames.length }} · 工具 {{ totalTools }}
         </span>

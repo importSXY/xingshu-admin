@@ -50,6 +50,15 @@ const groupedTools = computed(() => {
     .sort((a, b) => a.group.localeCompare(b.group))
 })
 
+/** 分组折叠：服务多时先收起不关心的分组，减少左侧列表噪音 */
+const collapsed = ref<Set<string>>(new Set())
+function toggleGroup(group: string) {
+  const next = new Set(collapsed.value)
+  if (next.has(group)) next.delete(group)
+  else next.add(group)
+  collapsed.value = next
+}
+
 /* ---- 工具指标（来自监控概览） ---- */
 const overview = ref<MonitorOverview | null>(null)
 const statsMap = computed(() => new Map((overview.value?.topTools ?? []).map((t) => [t.toolName, t])))
@@ -70,10 +79,11 @@ function chipClass(name: string): string {
   if (r == null) return ''
   return r >= 99 ? 'ok' : 'warn'
 }
+/** 列表行只保留极短指标；无调用数据不占位，把宽度让给工具名 */
 function listMeta(name: string): string {
   const s = statOf(name)
-  if (!s) return '近 1h 无调用'
-  return `${formatNumber(s.total)} / h · ${s.successRate.toFixed(1)}%`
+  if (!s) return ''
+  return `${formatNumber(s.total)}/h`
 }
 function detailMeta(name: string): string {
   const s = statOf(name)
@@ -413,9 +423,18 @@ watch(instanceId, () => {
         </div>
         <div class="tlist">
           <template v-for="g in groupedTools" :key="g.group">
-            <div class="grp-t">{{ g.group }} · {{ g.tools.length }}</div>
             <button
-              v-for="t in g.tools"
+              type="button"
+              class="grp-t"
+              :class="{ closed: collapsed.has(g.group) }"
+              @click="toggleGroup(g.group)"
+            >
+              <span class="caret">▾</span>
+              <span class="gname">{{ g.group }}</span>
+              <span class="cnt">{{ g.tools.length }}</span>
+            </button>
+            <button
+              v-for="t in collapsed.has(g.group) ? [] : g.tools"
               :key="t.name"
               class="titem"
               type="button"
@@ -424,7 +443,7 @@ watch(instanceId, () => {
               @click="chooseTool(t)"
             >
               <span class="n">{{ shortName(t.name) }}</span>
-              <span class="d">
+              <span v-if="statOf(t.name)" class="d">
                 <span class="chip" :class="chipClass(t.name)">{{ chipOf(t.name) }}</span>
                 {{ listMeta(t.name) }}
               </span>

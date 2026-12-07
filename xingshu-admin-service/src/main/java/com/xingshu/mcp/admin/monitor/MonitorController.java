@@ -37,4 +37,10 @@ public class MonitorController {
     public Result<List<Map<String, Object>>> instances() {
         return Result.ok(monitorService.instances());
     }
+
+    /** 消费端（MCP 客户端）活跃度：谁在调、请求量、最近活跃时间（多实例合并）。 */
+    @GetMapping("/consumers")
+    public Result<Map<String, Object>> consumers() {
+        return Result.ok(monitorService.consumers());
+    }
 }

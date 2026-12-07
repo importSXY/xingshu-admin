@@ -4,20 +4,28 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.xingshu.mcp.admin.common.ToolNameValidator;
 import com.xingshu.mcp.admin.monitor.InstanceSnapshotHolder.InstanceState;
 import com.xingshu.mcp.admin.monitor.InstanceSnapshotHolder.TimestampedMetrics;
+import com.xingshu.mcp.admin.monitor.entity.GatewayConsumerDaily;
+import com.xingshu.mcp.admin.monitor.entity.GatewayConsumerStat;
 import com.xingshu.mcp.admin.monitor.model.MetricsRow;
 import com.xingshu.mcp.admin.system.entity.GatewayInstance;
 import com.xingshu.mcp.admin.system.service.GatewayInstanceService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,17 +35,25 @@ import java.util.TreeMap;
  * 监控聚合查询：内存快照 → 概览/服务维度/实例维度视图。
  * QPS 与成功率序列由相邻 10s 快照的累计值差分，按 5 分钟桶聚合（最近 1h）。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MonitorService {
 
     private static final long BUCKET_MS = 5 * 60_000L;
     private static final int BUCKET_COUNT = 12;
+    /** 消费端活跃窗口：与网关侧保持一致（5 分钟内有请求即视为活跃）。 */
+    private static final Duration ACTIVE_WINDOW = Duration.ofMinutes(5);
+    /** 消费端列表最多返回条数（拓扑只展示前几个，其余靠总数体现）。 */
+    private static final int MAX_CONSUMER_ROWS = 50;
+    /** 消费端趋势回传天数（含今天）。 */
+    private static final int TREND_DAYS = 7;
     private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm")
             .withZone(ZoneId.systemDefault());
 
     private final GatewayInstanceService instanceService;
     private final InstanceSnapshotHolder holder;
+    private final ConsumerStatService consumerStatService;
 
     /**
      * 集群概览（监控大盘顶部指标 + 图表 + 排行）。
@@ -180,9 +196,201 @@ public class MonitorService {
             view.put("lastSuccessTime", state.getLastSuccessTime() == null ? null : state.getLastSuccessTime().toString());
             view.put("lastError", state.getLastError());
             view.put("serviceList", extractServiceNames(state.getLastServiceList()));
+            /*
+             * 实例级工具视图：拓扑需要区分「同一服务名由哪个实例暴露了哪些工具」。
+             * 以运行时注册清单为准（{service}_tools_{tool}），serviceList 仅作兜底；
+             * 调用量/成功率取该实例自己的累计指标，不与其他实例合并。
+             */
+            List<Map<String, Object>> services = instanceServices(state);
+            view.put("toolCount", services.stream().mapToInt(s -> (Integer) s.get("toolCount")).sum());
+            view.put("services", services);
             result.add(view);
         }
         return result;
+    }
+
+    /** 单实例按服务聚合：已注册工具名 + 该实例自身的累计调用指标。 */
+    private List<Map<String, Object>> instanceServices(InstanceState state) {
+        Map<String, List<String>> toolsByService = new LinkedHashMap<>();
+        for (String name : state.getLastRegisteredTools()) {
+            String service = serviceOf(name);
+            if (service == null) {
+                continue;
+            }
+            String tool = name.substring(service.length() + ToolNameValidator.TOOLS_SEPARATOR.length());
+            toolsByService.computeIfAbsent(service, k -> new ArrayList<>()).add(tool);
+        }
+        Map<String, long[]> callByService = new LinkedHashMap<>();
+        for (MetricsRow row : state.getLastMetrics()) {
+            String service = row.getService();
+            if (service == null) {
+                continue;
+            }
+            long[] agg = callByService.computeIfAbsent(service, k -> new long[2]);
+            agg[0] += row.getTotal();
+            agg[1] += row.getSuccess();
+        }
+        /*
+         * /tools 拉取失败时（注册清单为空）退回配置清单：工具数未知，calls 仍按指标给出，
+         * 前端据此展示「服务已知、工具未回读」，而不是把实例画成没有服务。
+         */
+        if (toolsByService.isEmpty()) {
+            JsonNode names = extractServiceNames(state.getLastServiceList());
+            if (names != null) {
+                for (JsonNode name : names) {
+                    String service = name.asText(null);
+                    if (service != null && !service.isBlank()) {
+                        toolsByService.putIfAbsent(service, List.of());
+                    }
+                }
+            }
+        }
+        List<Map<String, Object>> services = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : toolsByService.entrySet()) {
+            String service = entry.getKey();
+            List<String> tools = entry.getValue();
+            long[] agg = callByService.getOrDefault(service, new long[2]);
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("service", service);
+            view.put("toolCount", tools.size());
+            view.put("tools", tools);
+            view.put("calls", agg[0]);
+            view.put("successRate", agg[0] == 0 ? 100.0 : round2(agg[1] * 100.0 / agg[0]));
+            services.add(view);
+        }
+        services.sort(Comparator.comparingLong((Map<String, Object> s) -> (Long) s.get("calls")).reversed());
+        return services;
+    }
+
+    /**
+     * 消费端（MCP 客户端）活跃度：读取落库的累计统计，按客户端名跨实例合并，并附最近 7 天趋势。
+     * <p>数据来自 {@link ConsumerStatService}（网关读数增量累加），网关重启不清零；
+     * 库为空时（首次上线或网关未上报）回退到本轮内存快照，避免页面突然空掉。</p>
+     * <p>网关不鉴权，只能给出「客户端自报头 / User-Agent 产品名 + 来源地址」级别的身份，
+     * 因此这里的调用量是 MCP 端点请求数，不等于工具调用数；仅供拓扑展示与排查。</p>
+     */
+    public Map<String, Object> consumers() {
+        List<GatewayInstance> instances = instanceService.listEnabled();
+        Map<Long, String> instanceNames = new LinkedHashMap<>();
+        for (GatewayInstance instance : instances) {
+            instanceNames.put(instance.getId(), instance.getName());
+        }
+        Map<String, ConsumerAgg> aggs = new LinkedHashMap<>();
+        Set<Long> contributing = new LinkedHashSet<>();
+        try {
+            for (GatewayConsumerStat stat : consumerStatService.listByInstances(instanceNames.keySet())) {
+                ConsumerAgg agg = aggs.computeIfAbsent(stat.getConsumerName(), ConsumerAgg::new);
+                agg.requests += stat.getRequests() == null ? 0 : stat.getRequests();
+                agg.failures += stat.getFailures() == null ? 0 : stat.getFailures();
+                agg.lastSeen = later(agg.lastSeen, toInstant(stat.getLastSeen()));
+                agg.firstSeen = earlier(agg.firstSeen, toInstant(stat.getFirstSeen()));
+                agg.userAgent = firstNonBlank(agg.userAgent, stat.getUserAgent());
+                for (String address : splitAddresses(stat.getAddresses())) {
+                    if (agg.addresses.size() < 4) {
+                        agg.addresses.add(address);
+                    }
+                }
+                String instanceName = instanceNames.get(stat.getInstanceId());
+                if (instanceName != null) {
+                    agg.instances.add(instanceName);
+                    contributing.add(stat.getInstanceId());
+                }
+            }
+        } catch (Exception e) {
+            // 未执行升级脚本 / 数据库暂时不可用时降级到内存快照，监控页不整体报错
+            log.debug("消费端统计查询失败，回退内存快照: {}", e.getMessage());
+            aggs.clear();
+            contributing.clear();
+        }
+        if (aggs.isEmpty()) {
+            collectSnapshotConsumers(instances, aggs, contributing);
+        }
+        Instant now = Instant.now();
+        Instant activeSince = now.minus(ACTIVE_WINDOW);
+        List<ConsumerAgg> top = aggs.values().stream()
+                .sorted(Comparator.comparing((ConsumerAgg a) -> a.lastSeen,
+                        Comparator.nullsFirst(Comparator.naturalOrder())).reversed()
+                        .thenComparing(Comparator.comparingLong((ConsumerAgg a) -> a.requests).reversed()))
+                .limit(MAX_CONSUMER_ROWS)
+                .toList();
+        Map<String, Map<LocalDate, Long>> trend = trendByConsumer(top.stream().map(a -> a.name).toList());
+        List<Map<String, Object>> items = top.stream()
+                .map(agg -> agg.toView(activeSince, trendOf(trend, agg.name)))
+                .toList();
+        long active = items.stream().filter(item -> Boolean.TRUE.equals(item.get("active"))).count();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", items.size());
+        result.put("active", active);
+        result.put("instances", contributing.size());
+        result.put("items", items);
+        result.put("updatedAt", now.toString());
+        return result;
+    }
+
+    /** 库为空时的兜底：直接用本轮内存快照（与落库前的行为一致）。 */
+    private void collectSnapshotConsumers(List<GatewayInstance> instances,
+                                          Map<String, ConsumerAgg> aggs, Set<Long> contributing) {
+        for (GatewayInstance instance : instances) {
+            InstanceState state = holder.state(instance.getId());
+            JsonNode rows = state.getLastConsumers();
+            if (rows == null || !rows.isArray()) {
+                continue;
+            }
+            contributing.add(instance.getId());
+            for (JsonNode row : rows) {
+                String name = row.path("name").asText(null);
+                if (name == null || name.isBlank()) {
+                    continue;
+                }
+                ConsumerAgg agg = aggs.computeIfAbsent(name, ConsumerAgg::new);
+                agg.requests += row.path("requests").asLong(0);
+                agg.failures += row.path("failures").asLong(0);
+                agg.lastSeen = later(agg.lastSeen, parseInstant(row.path("lastSeen").asText(null)));
+                agg.firstSeen = earlier(agg.firstSeen, parseInstant(row.path("firstSeen").asText(null)));
+                agg.userAgent = firstNonBlank(agg.userAgent, row.path("userAgent").asText(null));
+                String address = row.path("address").asText(null);
+                if (address != null && !address.isBlank() && agg.addresses.size() < 4) {
+                    agg.addresses.add(address);
+                }
+                agg.instances.add(instance.getName());
+                JsonNode endpoints = row.path("endpoints");
+                if (endpoints.isArray()) {
+                    for (JsonNode endpoint : endpoints) {
+                        String path = endpoint.asText(null);
+                        if (path != null && !path.isBlank() && agg.endpoints.size() < 8) {
+                            agg.endpoints.add(path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** 最近 7 天趋势：客户端名 → (日期 → 请求数)。 */
+    private Map<String, Map<LocalDate, Long>> trendByConsumer(List<String> names) {
+        Map<String, Map<LocalDate, Long>> result = new HashMap<>();
+        List<GatewayConsumerDaily> rows = consumerStatService.recentDaily(names,
+                LocalDate.now().minusDays(TREND_DAYS - 1L));
+        for (GatewayConsumerDaily row : rows) {
+            result.computeIfAbsent(row.getConsumerName(), k -> new HashMap<>())
+                    .merge(row.getStatDate(), row.getRequests() == null ? 0 : row.getRequests(), Long::sum);
+        }
+        return result;
+    }
+
+    /** 补齐 7 个自然日（无调用的日期补 0），前端直接画柱状/折线。 */
+    private List<Map<String, Object>> trendOf(Map<String, Map<LocalDate, Long>> trend, String name) {
+        Map<LocalDate, Long> byDate = trend.getOrDefault(name, Map.of());
+        LocalDate today = LocalDate.now();
+        List<Map<String, Object>> series = new ArrayList<>(TREND_DAYS);
+        for (int i = TREND_DAYS - 1; i >= 0; i--) {
+            LocalDate date = today.minusDays(i);
+            Map<String, Object> point = new LinkedHashMap<>();
+            point.put("date", date.toString());
+            point.put("requests", byDate.getOrDefault(date, 0L));
+            series.add(point);
+        }
+        return series;
     }
 
     // ------------------------------------------------------------------
@@ -384,7 +592,7 @@ public class MonitorService {
     }
 
     /** 网关 /internal/gateway/service-list 返回 {serviceNames, source, ...}，前端只需服务名数组。 */
-    private static Object extractServiceNames(JsonNode serviceList) {
+    private static JsonNode extractServiceNames(JsonNode serviceList) {
         if (serviceList == null || serviceList.isNull()) {
             return null;
         }
@@ -393,6 +601,98 @@ public class MonitorService {
         }
         JsonNode names = serviceList.path("serviceNames");
         return names.isArray() ? names : null;
+    }
+
+    private static Instant parseInstant(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Instant.parse(value);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Instant toInstant(LocalDateTime value) {
+        return value == null ? null : value.atZone(ZoneId.systemDefault()).toInstant();
+    }
+
+    /** 地址列（"a / b"）拆回数组；空值返回空列表。 */
+    private static List<String> splitAddresses(String value) {
+        if (value == null || value.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(value.split("\\s*/\\s*"))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+
+    private static Instant later(Instant current, Instant candidate) {
+        if (candidate == null) {
+            return current;
+        }
+        return current == null || candidate.isAfter(current) ? candidate : current;
+    }
+
+    private static Instant earlier(Instant current, Instant candidate) {
+        if (candidate == null) {
+            return current;
+        }
+        return current == null || candidate.isBefore(current) ? candidate : current;
+    }
+
+    private static String firstNonBlank(String current, String candidate) {
+        if (current != null && !current.isBlank()) {
+            return current;
+        }
+        return candidate == null || candidate.isBlank() ? current : candidate;
+    }
+
+    /** 消费端合并累加器：同名客户端跨实例求和，最近活跃时间取最新。 */
+    private static class ConsumerAgg {
+
+        private final String name;
+
+        private long requests;
+
+        private long failures;
+
+        private Instant firstSeen;
+
+        private Instant lastSeen;
+
+        private String userAgent;
+
+        private final Set<String> addresses = new LinkedHashSet<>();
+
+        private final Set<String> endpoints = new LinkedHashSet<>();
+
+        private final Set<String> instances = new LinkedHashSet<>();
+
+        private ConsumerAgg(String name) {
+            this.name = name;
+        }
+
+        private Map<String, Object> toView(Instant activeSince, List<Map<String, Object>> trend) {
+            Map<String, Object> view = new LinkedHashMap<String, Object>();
+            view.put("name", this.name);
+            // 落库后的 requests 是历史累计值（跨网关重启），不是本次进程计数
+            view.put("requests", this.requests);
+            view.put("failures", this.failures);
+            view.put("active", this.lastSeen != null && !this.lastSeen.isBefore(activeSince));
+            view.put("firstSeen", this.firstSeen == null ? null : this.firstSeen.toString());
+            view.put("lastSeen", this.lastSeen == null ? null : this.lastSeen.toString());
+            view.put("userAgent", this.userAgent);
+            // 同名客户端可能来自多台机器，地址合并展示，避免只显示第一台的误导
+            view.put("address", this.addresses.isEmpty() ? null : String.join(" / ", this.addresses));
+            view.put("endpoints", new ArrayList<>(this.endpoints));
+            view.put("instances", new ArrayList<>(this.instances));
+            view.put("trend", trend);
+            return view;
+        }
+
     }
 
     /** 工具聚合累加器。 */

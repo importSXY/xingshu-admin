@@ -428,6 +428,44 @@ export interface InstanceMetrics {
   lastError?: string
   /** 实例已生效服务清单 */
   serviceList?: string[]
+  /** 实例已注册工具总数 */
+  toolCount?: number
+  /** 实例自己的服务视图：每个服务暴露的工具与该实例单独的调用指标 */
+  services?: Array<{
+    service: string
+    toolCount: number
+    tools: string[]
+    calls: number
+    successRate: number
+  }>
+}
+
+/** 消费端（MCP 客户端）活跃度（monitor/consumers 返回，多实例按客户端名合并） */
+export interface ConsumerView {
+  /** 展示名：X-MCP-Client 自报名 → User-Agent 产品名 → 来源地址 */
+  name: string
+  /** MCP 端点请求数累计值（含 initialize / tools/list 等，不等于工具调用数；跨网关重启不清零） */
+  requests: number
+  failures: number
+  /** 最近 5 分钟内有请求 */
+  active: boolean
+  firstSeen?: string
+  lastSeen?: string
+  userAgent?: string
+  address?: string
+  endpoints?: string[]
+  instances?: string[]
+  /** 近 7 天请求数（按天升序，含今天；服务端趋势表保留 90 天） */
+  trend?: Array<{ date: string; requests: number }>
+}
+
+export interface MonitorConsumers {
+  total: number
+  active: number
+  /** 本轮有消费端快照的实例数 */
+  instances: number
+  items: ConsumerView[]
+  updatedAt?: string
 }
 
 export interface DebugTool {

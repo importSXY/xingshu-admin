@@ -969,7 +969,7 @@
   /* ---------- 调试台（04） ---------- */
   .split {
     display: grid;
-    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-columns: 320px minmax(0, 1fr);
     gap: 13px;
     align-items: start;
   }
@@ -979,28 +979,64 @@
     padding: 2px 0 8px;
   }
   .grp-t {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
     font-family: var(--font-mono);
     font-size: 9.5px;
     letter-spacing: 0.06em;
     color: var(--c-dim);
-    padding: 10px 14px 5px;
+    padding: 10px 12px 5px;
     text-transform: uppercase;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    appearance: none;
+    cursor: pointer;
+    text-align: left;
+  }
+  .grp-t:hover {
+    color: var(--c-text);
+  }
+  .grp-t .caret {
+    flex: 0 0 auto;
+    transition: transform 0.15s ease;
+  }
+  .grp-t.closed .caret {
+    transform: rotate(-90deg);
+  }
+  .grp-t .gname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .grp-t .cnt {
+    margin-left: auto;
+    opacity: 0.8;
   }
   .titem {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 14px;
+    padding: 5px 12px 5px 22px;
+    /* 清掉 UA 对 button 的 outset 边框，否则每一行都会被描成一个框 */
+    border: 0;
     border-left: 2px solid transparent;
+    border-radius: 0;
+    appearance: none;
     cursor: pointer;
-    font-size: 11px;
+    font-family: inherit;
+    font-size: 11.5px;
     color: var(--c-muted);
     text-align: left;
     background: none;
     width: 100%;
   }
   .titem .n {
+    flex: 1 1 auto;
+    min-width: 0;
     font-family: var(--font-mono);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1010,7 +1046,7 @@
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     font-family: var(--font-mono);
     font-size: 9.5px;
     color: var(--c-dim);
@@ -1139,6 +1175,11 @@
 
   /* ---------- 拓扑（02 网关实例） ---------- */
   .plan {
+    /* 实例专属配色：链路、实例节点左边框、分组左边框共用，用于区分不同网关实例的工具 */
+    --topo-1: var(--accent);
+    --topo-2: oklch(0.68 0.13 300);
+    --topo-3: oklch(0.7 0.11 190);
+    --topo-4: oklch(0.75 0.12 70);
     border: 1px solid var(--c-line);
     border-radius: 7px;
     background: var(--c-panel);
@@ -1177,6 +1218,25 @@
     justify-content: space-around;
     gap: 10px;
     min-width: 0;
+  }
+  /* 实例 / 分组列按内容坐标绝对定位，连线才能精确落在各自的节点上 */
+  .lane.abs {
+    position: relative;
+    display: block;
+  }
+  .lane.abs > .gw,
+  .lane.abs > .grp,
+  .lane.abs > .sec-tag,
+  .lane.abs > .node {
+    position: absolute;
+    left: 0;
+    right: 0;
+  }
+  .lane.abs > .empty.abs-hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 40%;
   }
   .col-cp {
     grid-column: 1;
@@ -1225,13 +1285,43 @@
   .node.data {
     border-left: 2px solid var(--success);
   }
+  /* 消费端节点：高度固定，保证 SVG 连线落点与内容坐标一致（与 CON_CARD_H 对应） */
+  .node.con {
+    height: 62px;
+    padding: 8px 10px;
+    box-sizing: border-box;
+  }
+  .node.con .tg {
+    margin-bottom: 1px;
+  }
+  .node.con b {
+    font-size: 11px;
+    line-height: 1.4;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .node.con .m {
+    margin-top: 1px;
+    font-size: 9px;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .node.con.dim {
+    border-left-color: color-mix(in oklab, var(--success) 35%, var(--c-line));
+    opacity: 0.75;
+  }
   .gw {
     display: flex;
-    align-items: center;
-    gap: 7px;
-    height: 35px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    height: 44px;
     padding: 0 10px;
     border: 1px solid var(--c-line);
+    border-left: 2px solid var(--c-line);
     border-radius: 5px;
     background: var(--c-code-bg);
     font-family: var(--font-mono);
@@ -1239,40 +1329,98 @@
     color: var(--c-text);
     min-width: 0;
   }
-  .gw > i {
+  .gw .r1 {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .gw .r1 > i {
     width: 5px;
     height: 5px;
     border-radius: 50%;
     flex: 0 0 auto;
   }
-  .gw > span {
+  .gw .r1 > span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .gw em {
+  .gw .r1 em {
     margin-left: auto;
     font-style: normal;
     font-size: 9px;
     color: var(--c-dim);
     flex: 0 0 auto;
   }
-  .gw em.ok {
+  .gw .r1 em.ok {
     color: var(--success-text);
   }
-  .gw em.bad {
+  .gw .r1 em.bad {
     color: var(--danger-text);
+  }
+  .gw .r2 {
+    font-size: 9px;
+    color: var(--c-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .gw.bad {
     border-color: color-mix(in oklab, var(--danger) 45%, var(--c-line));
     background: color-mix(in oklab, var(--danger) 8%, var(--c-code-bg));
   }
+  /* 分组归属标签：贴在每个实例分组的顶部，颜色与连接该实例的链路一致 */
+  .sec-tag {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 18px;
+    padding: 0;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: 0;
+    color: var(--c-dim);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .sec-tag > i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--sec-color);
+    flex: 0 0 auto;
+  }
+  .sec-tag > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sec-tag > em {
+    margin-left: auto;
+    font-style: normal;
+    flex: 0 0 auto;
+  }
   .grp {
+    height: 62px;
+    padding: 8px 11px;
     border: 1px solid var(--c-line);
+    border-left: 2px solid var(--c-line);
     border-radius: 6px;
     background: var(--c-code-bg);
-    padding: 9px 11px;
     min-width: 0;
+    box-sizing: border-box;
+  }
+  .grp.empty {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    height: 34px;
+    padding: 0 11px;
+    text-align: left;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--c-dim);
+    border-style: dashed;
   }
   .grp .t {
     display: flex;
@@ -1348,6 +1496,23 @@
     background: color-mix(in oklab, var(--accent) 30%, var(--c-line));
     vertical-align: 3px;
     margin-right: 6px;
+  }
+  .legend .lg-byi {
+    font-family: var(--font-mono);
+    color: var(--c-dim);
+  }
+  .legend .lg-inst {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--c-muted);
+  }
+  .legend .lg-inst .lg-dot {
+    margin-right: 0;
+  }
+  .legend .lg-inst .mono {
+    color: var(--c-dim);
+    font-family: var(--font-mono);
   }
 
   /* ---------- 步骤（发布与生效） ---------- */
@@ -1690,6 +1855,23 @@
   }
   .console .canvas .lane {
     grid-column: 1;
+  }
+  /* 堆叠模式下按内容坐标定位的节点要回到普通流，否则会互相重叠 */
+  .console .canvas .lane.abs {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .console .canvas .lane.abs > .gw,
+  .console .canvas .lane.abs > .grp,
+  .console .canvas .lane.abs > .node,
+  .console .canvas .lane.abs > .empty.abs-hint {
+    position: static;
+    top: auto !important;
+  }
+  .console .canvas .lane.abs > .sec-tag {
+    display: none;
   }
   .console .canvas .col-cp,
   .console .canvas .col-con {

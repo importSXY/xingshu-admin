@@ -3,7 +3,7 @@
 -- MySQL 8.x / utf8mb4 / InnoDB
 -- 依据：docs/tech/03-管理后端设计.md §3
 -- 说明：MCP 服务/工具实体以 Nacos 为事实源，不落库；
---       本库仅保存平台私有数据（用户/角色/审计/YApi token/网关实例/业务元数据/导入草稿）。
+--       本库仅保存平台私有数据（用户/角色/审计/YApi token/网关实例/业务元数据/导入草稿/消费端统计）。
 -- =============================================================
 
 CREATE DATABASE IF NOT EXISTS `xingshu`
@@ -144,3 +144,46 @@ CREATE TABLE IF NOT EXISTS `import_drafts` (
     KEY `idx_draft_project` (`yapi_project_id`),
     KEY `idx_draft_status` (`status`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT ='YApi 导入草稿';
+
+-- -------------------------------------------------------------
+-- 消费端累计统计：requests/failures 为跨网关重启的历史累计，
+-- reported_* 为上次轮询读取的进程内计数（算增量用，管理端重启也不会重复累加）
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `gateway_consumer_stats` (
+    `id`                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `instance_id`       BIGINT       NOT NULL COMMENT '网关实例 ID',
+    `consumer_name`     VARCHAR(191) NOT NULL COMMENT '客户端标识：X-MCP-Client → User-Agent 产品名+IP → IP',
+    `requests`          BIGINT       NOT NULL DEFAULT 0 COMMENT '历史累计请求数（MCP 端点请求，不是工具调用数）',
+    `failures`          BIGINT       NOT NULL DEFAULT 0 COMMENT '历史累计失败数（4xx/5xx）',
+    `reported_requests` BIGINT       NOT NULL DEFAULT 0 COMMENT '上次轮询读到的进程内请求数（增量基线）',
+    `reported_failures` BIGINT       NOT NULL DEFAULT 0 COMMENT '上次轮询读到的进程内失败数（增量基线）',
+    `first_seen`        DATETIME     DEFAULT NULL COMMENT '首次出现时间',
+    `last_seen`         DATETIME     DEFAULT NULL COMMENT '最近调用时间',
+    `user_agent`        VARCHAR(256) NOT NULL DEFAULT '' COMMENT '最近一次 User-Agent',
+    `addresses`         VARCHAR(512) NOT NULL DEFAULT '' COMMENT '来源地址，多个用 / 分隔',
+    `created_at`        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_consumer_instance` (`instance_id`, `consumer_name`),
+    KEY `idx_consumer_last_seen` (`last_seen`),
+    KEY `idx_consumer_updated_at` (`updated_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT ='消费端累计调用统计';
+
+-- -------------------------------------------------------------
+-- 消费端按天趋势：每个自然日的增量，保留 90 天
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `gateway_consumer_daily` (
+    `id`            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `stat_date`     DATE         NOT NULL COMMENT '统计日期（自然日）',
+    `instance_id`   BIGINT       NOT NULL COMMENT '网关实例 ID',
+    `consumer_name` VARCHAR(191) NOT NULL COMMENT '客户端标识',
+    `requests`      BIGINT       NOT NULL DEFAULT 0 COMMENT '当日请求数',
+    `failures`      BIGINT       NOT NULL DEFAULT 0 COMMENT '当日失败数',
+    `first_seen`    DATETIME     DEFAULT NULL COMMENT '当日首次调用时间',
+    `last_seen`     DATETIME     DEFAULT NULL COMMENT '当日最近调用时间',
+    `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_consumer_daily` (`stat_date`, `instance_id`, `consumer_name`),
+    KEY `idx_consumer_daily_date` (`stat_date`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT ='消费端按天调用趋势';

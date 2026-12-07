@@ -63,6 +63,13 @@ public class InstanceSnapshotHolder {
         state(instanceId).setLastRegisteredTools(toolNames);
     }
 
+    /** 记录实例上报的消费端活跃度快照（拓扑用辅助信息，拉取失败时保留上次值）。 */
+    public void recordConsumers(Long instanceId, JsonNode consumers) {
+        if (consumers != null && consumers.isArray()) {
+            state(instanceId).setLastConsumers(consumers);
+        }
+    }
+
     /** 轮询失败：连续 3 次后标记 OFFLINE（保留最后已知数据）。 */
     public void recordFailure(Long instanceId, String error) {
         InstanceState state = state(instanceId);
@@ -104,6 +111,8 @@ public class InstanceSnapshotHolder {
         private volatile JsonNode lastServiceList;
         /** 实例运行时已注册工具名（{service}_tools_{tool}），来自 /internal/gateway/tools。 */
         private volatile List<String> lastRegisteredTools = List.of();
+        /** 实例上报的消费端活跃度快照，来自 /internal/gateway/consumers。 */
+        private volatile JsonNode lastConsumers;
         private final Deque<TimestampedMetrics> ring = new ArrayDeque<>();
     }
 }

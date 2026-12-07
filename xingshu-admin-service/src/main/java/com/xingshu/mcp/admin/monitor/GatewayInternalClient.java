@@ -85,6 +85,17 @@ public class GatewayInternalClient {
         }
     }
 
+    /** /internal/gateway/consumers → 消费端活跃度快照（谁在调、最近的请求计数）。 */
+    public JsonNode fetchConsumers(GatewayInstance instance) {
+        String raw = get(instance, "/internal/gateway/consumers");
+        try {
+            JsonNode node = objectMapper.readTree(raw == null ? "[]" : raw);
+            return node.has("data") ? node.get("data") : node;
+        } catch (Exception e) {
+            throw new BizException(ErrorCode.GATEWAY_ERROR, "解析网关消费端快照失败: " + e.getMessage());
+        }
+    }
+
     private String get(GatewayInstance instance, String path) {
         String baseUrl = normalize(instance.getBaseUrl());
         RestClient client = clients.computeIfAbsent(baseUrl, url -> {
