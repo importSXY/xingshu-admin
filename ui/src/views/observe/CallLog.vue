@@ -436,3 +436,26 @@ onMounted(async () => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 「调用记录」固定 20 行，通常比右侧「调用详情」高一截；
+ * console.scss 的 .grid2 是 align-items: start（各按内容高度收口），
+ * 于是详情卡下方空出一条页面级空洞——翻页换到行数少的一位还会上下跳。
+ * 改成 stretch：两卡底边对齐，差值收进卡内不放逐到页面上。
+ *   左卡：表格区吃满剩余高度，分页条自然留在底部；
+ *   右卡：多出来的高度停在按钮行上方（按钮吸底），有边框收口。 */
+.console .grid2.wide {
+  align-items: stretch;
+}
+.grid2.wide > .card {
+  display: flex;
+  flex-direction: column;
+}
+.grid2.wide > .card > .tblwrap {
+  flex: 1;
+}
+.grid2.wide > .card > .foot,
+.grid2.wide > .card > .pad:last-child:has(.btn) {
+  margin-top: auto;
+}
+</style>

@@ -542,4 +542,19 @@ onMounted(load)
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* 「操作记录」和「操作详情」的行数/内容天然不对等，两卡各自收口时
+ * 矮的那一侧下方会空出一条页面级空洞（详情选中不同记录高度还会来回变）。
+ * 统一 stretch：底边对齐，差值收进卡内——分页条与按钮行吸底。 */
+.console .grid2.wide2 {
+  align-items: stretch;
+}
+.grid2.wide2 > .card {
+  display: flex;
+  flex-direction: column;
+}
+.grid2.wide2 > .card > .foot,
+.grid2.wide2 > .card > .pad:last-child:has(.btn) {
+  margin-top: auto;
+}
 </style>
