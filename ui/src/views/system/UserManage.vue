@@ -239,7 +239,7 @@ async function resetPassword(row: UserInfo) {
               <select
                 v-perm="'admin'"
                 class="inp"
-                style="width: 104px; height: 24px; font-size: 11px"
+                style="width: 104px; height: 24px; font-size: var(--fs-xs)"
                 :value="primaryRole(row)"
                 @change="changeRole(row, ($event.target as HTMLSelectElement).value as RoleCode)"
               >

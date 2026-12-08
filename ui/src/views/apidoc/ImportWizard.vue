@@ -381,7 +381,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
   <div class="console">
     <div class="head">
       <div>
-        <div style="font-family: var(--font-mono); font-size: 10px; color: var(--c-dim)">
+        <div style="font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--c-dim)">
           <a style="cursor: pointer" @click="router.push('/tool')">工具</a> / 接口导入
         </div>
         <h1>接口导入</h1>
@@ -656,7 +656,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
           <tbody>
             <tr v-for="row in draftTools" :key="row.name + (row.sourcePath ?? '')">
               <td>
-                <input v-model="row.name" class="inp" style="height: 26px; font-size: 11px" :placeholder="suggestName(row)" />
+                <input v-model="row.name" class="inp" style="height: 26px; font-size: var(--fs-xs)" :placeholder="suggestName(row)" />
               </td>
               <td><span class="mono">{{ row.sourceMethod ?? '--' }}</span></td>
               <td><span class="mono">{{ row.sourcePath ?? '--' }}</span></td>
@@ -813,7 +813,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
 }
 .src-addr {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   line-height: 1.4;
   color: var(--c-dim);
   white-space: nowrap;
@@ -841,7 +841,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
   gap: 8px;
   padding: 6px 8px;
   border-radius: 5px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--c-muted);
   cursor: pointer;
 }
@@ -856,11 +856,11 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
 }
 .tree-item.child {
   color: var(--c-dim);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .tree-item .n {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--c-dim);
 }
 .iface-panel {
@@ -895,7 +895,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
   color: var(--c-text);
 }
 .rep span {
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--c-dim);
 }
 .rep.ok b {
@@ -920,7 +920,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
 }
 .field .tip {
   margin: 5px 0 0;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--c-dim);
 }
 .radio-row {
@@ -932,7 +932,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--c-text);
 }
 .radio-row input {

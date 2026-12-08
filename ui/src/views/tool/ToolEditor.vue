@@ -429,7 +429,7 @@ function removeHeader(idx: number) {
                 <td>
                   <select
                     class="inp"
-                    style="width: 120px; height: 26px; font-size: 11px"
+                    style="width: 120px; height: 26px; font-size: var(--fs-xs)"
                     :value="argsPosition[p] ?? ''"
                     @change="argsPosition[p] = ($event.target as HTMLSelectElement).value as ArgPosition"
                   >
@@ -504,7 +504,7 @@ function removeHeader(idx: number) {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--c-dim);
   min-width: 0;
 }
@@ -596,7 +596,7 @@ function removeHeader(idx: number) {
   padding: 0 6px;
 }
 .anchor-warn {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--warning-text);
 }
 
@@ -616,7 +616,7 @@ function removeHeader(idx: number) {
 }
 .section-title {
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.02em;
   display: flex;

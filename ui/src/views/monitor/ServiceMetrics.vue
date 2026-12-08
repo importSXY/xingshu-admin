@@ -69,7 +69,7 @@ const { host: chartHost } = useChart(
   <div class="console">
     <div class="head">
       <div>
-        <div style="font-family: var(--font-mono); font-size: 10px; color: var(--c-dim)">
+        <div style="font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--c-dim)">
           <a style="cursor: pointer" @click="router.push('/monitor')">仪表盘</a> / 服务指标
         </div>
         <h1>服务指标 · {{ name }}</h1>
@@ -130,7 +130,7 @@ const { host: chartHost } = useChart(
         <div v-if="!series.length && !loading" class="chart-empty">
           <div>
             <b>{{ data ? '暂无趋势数据' : '服务无指标数据' }}</b>
-            <div class="dim" style="font-size: 11px; margin-top: 4px">
+            <div class="dim" style="font-size: var(--fs-xs); margin-top: 4px">
               {{ data ? '该服务近一小时无调用。' : '该服务近一小时无调用，或网关实例离线。' }}
             </div>
           </div>
@@ -186,6 +186,6 @@ const { host: chartHost } = useChart(
   justify-content: center;
   text-align: center;
   color: var(--c-muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 </style>

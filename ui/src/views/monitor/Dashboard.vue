@@ -650,7 +650,7 @@ function goService(row: { service: string }) {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--c-dim);
 }
 
@@ -679,7 +679,7 @@ function goService(row: { service: string }) {
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--c-muted);
 }
 .onboard li.done .ix {
@@ -693,17 +693,17 @@ function goService(row: { service: string }) {
 }
 .onboard .ot {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--c-text);
 }
 .onboard .od {
   margin: 3px 0 0;
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--c-dim);
   line-height: 1.5;
 }
 .onboard li a {
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--accent-text);
   text-decoration: none;
   flex: 0 0 auto;

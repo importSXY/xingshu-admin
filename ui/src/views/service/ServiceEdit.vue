@@ -347,7 +347,7 @@ const endpointSummary = computed(() =>
   <div class="console" v-loading="loading">
     <div class="head">
       <div>
-        <div class="crumb-line" style="font-family: var(--font-mono); font-size: 10px; color: var(--c-dim)">
+        <div class="crumb-line" style="font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--c-dim)">
           <a style="cursor: pointer" @click="router.push('/service')">服务管理</a> /
           <a v-if="isEdit" style="cursor: pointer" @click="router.push(`/service/${encodeURIComponent(serviceName)}`)">
             {{ serviceName }}
@@ -586,7 +586,7 @@ const endpointSummary = computed(() =>
 
     <div class="card">
       <div class="ok-line" style="border-top: 0">
-        <span class="dim" style="font-size: 11px">
+        <span class="dim" style="font-size: var(--fs-xs)">
           第 {{ step }} / 3 步 · {{ isEdit ? '保存后立即发布新版本' : '创建后可继续添加工具' }}
         </span>
         <button v-if="step > 1" class="btn" type="button" @click="step -= 1">上一步</button>

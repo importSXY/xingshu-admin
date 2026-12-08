@@ -301,7 +301,7 @@ async function copyText(text: string, label: string) {
     <template v-if="detail">
       <div class="head">
         <div>
-          <div class="crumb-line" style="font-family: var(--font-mono); font-size: 10px; color: var(--c-dim)">
+          <div class="crumb-line" style="font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--c-dim)">
             <a style="cursor: pointer" @click="router.push('/service')">服务管理</a> / {{ detail.name }}
           </div>
           <h1 class="mono">{{ detail.name }}</h1>
@@ -367,9 +367,9 @@ async function copyText(text: string, label: string) {
         </div>
       </div>
 
-      <div class="grid g13">
+      <div class="grid g13 detail-top">
         <!-- 服务信息 -->
-        <div class="card">
+        <div class="card kv-fill">
           <div class="ch">
             <h2>服务信息</h2>
             <span class="hint">Nacos 注册元数据</span>
@@ -552,3 +552,25 @@ async function copyText(text: string, label: string) {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 「服务信息 / 客户端接入」同排：右卡高度由接入信息决定（4 条键值 + 候选按钮 + 190px 配置块 + 3 条提示），
+ * 左卡只有 8 行键值，且行数固定。console.scss 里 .grid 是 align-items: start，
+ * 两卡各按内容收缩，左卡下方就露出一块页面缺口。
+ * 改为 stretch 让底边齐平；左卡再多一条 flex 纵列，让键值行均分多出来的高度——
+ * 否则缺口只是从页面搬进了卡片底部，变成一条没有边界的空带。 */
+.grid.detail-top {
+  align-items: stretch;
+}
+.card.kv-fill {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* flex-grow 从行的内容高度往上加，不用 basis: 0：
+ * 「端点」「业务说明」折行时按内容撑开，不会被压成等高的窄条 */
+.card.kv-fill > .kv {
+  flex: 1 1 auto;
+  align-items: center;
+}
+</style>

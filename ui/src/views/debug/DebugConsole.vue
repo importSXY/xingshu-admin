@@ -458,7 +458,7 @@ watch(instanceId, () => {
       <div class="stack">
         <div class="card" v-if="current">
           <div class="ch pad">
-            <h2 class="mono" style="font-size: 12.5px">{{ current.name }}</h2>
+            <h2 class="mono" style="font-size: var(--fs-sm)">{{ current.name }}</h2>
             <span class="chip">{{ groupOf(current.name) }}</span>
             <span v-if="current.annotations?.readOnlyHint" class="chip">readOnly</span>
             <span v-if="current.annotations?.destructiveHint" class="chip">destructive</span>
@@ -470,7 +470,7 @@ watch(instanceId, () => {
             </div>
           </div>
           <div class="pad" style="padding-top: 0">
-            <div style="font-size: 11.5px; color: var(--c-muted); line-height: 1.7">
+            <div style="font-size: var(--fs-sm); color: var(--c-muted); line-height: 1.7">
               {{ current.description || '该工具未提供描述' }}
             </div>
           </div>

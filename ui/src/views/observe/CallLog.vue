@@ -308,7 +308,7 @@ onMounted(async () => {
               >
                 <td class="num" style="text-align: left">{{ fmtTime(row.calledAt) }}</td>
                 <td>
-                  <span class="mono" style="font-size: 10.5px">{{ row.requestId }}</span>
+                  <span class="mono" style="font-size: var(--fs-xs)">{{ row.requestId }}</span>
                 </td>
                 <td><span class="sname tool-n" :title="row.toolName">{{ row.toolName || row.method || '--' }}</span></td>
                 <td class="mono">{{ row.serverGroup || '--' }}</td>
