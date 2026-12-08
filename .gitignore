@@ -1,7 +1,10 @@
+# 仓库唯一 .gitignore：后端（Maven）+ ui（Node）统一在此维护
+
 # Build output
 target/
 build/
 dist/
+dist-ssr/
 *.class
 *.jar
 *.war
@@ -34,4 +37,3 @@ Thumbs.db
 .env.*.local
 *.pem
 *.p12
-mcp-gateway.code-workspace

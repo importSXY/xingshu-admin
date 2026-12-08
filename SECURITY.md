@@ -4,7 +4,7 @@
 
 请**不要**通过公开 Issue 上报安全问题。请使用仓库的 GitHub Security Advisory（或维护者私邮）提交，并在报告中包含：
 
-- 受影响的版本（`xingshu-admin-service` / `xingshu-admin-web`）
+- 受影响的版本（后端 / `ui/` 前端）
 - 复现步骤或 PoC
 - 影响评估（信息泄露 / 越权 / RCE / DoS）
 

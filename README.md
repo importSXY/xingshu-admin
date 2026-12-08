@@ -26,7 +26,7 @@
 - [角色与权限](#角色与权限)
 - [数据模型](#数据模型)
 - [API 概览](#api-概览)
-- [子模块](#子模块)
+- [仓库结构](#仓库结构)
 - [工程约定](#工程约定)
 
 ---
@@ -67,10 +67,9 @@ mindmap
       协议转化模版
       启用 / 停用
     接口导入
-      YApi 直连
-      OpenAPI 文档
-      勾选批量导入
-      草稿 → 发布
+     接口来源配置（YApi / OpenAPI）
+     浏览接口并勾选
+     草稿 → 发布
     在线调试
       实时 tools/list
       按 Schema 生成表单
@@ -158,7 +157,7 @@ flowchart TB
 | **服务详情** | `/service/:name` | 版本、发布状态、工具清单 |
 | **工具列表** | `/tool` | 全量工具检索 |
 | **工具编辑器** | `/service/:name/tool/:tool` | 参数 Schema 表编辑器 + 转化模版（Monaco） |
-| **接口导入** | `/yapi` | 来源配置 → 浏览接口 → 勾选 → 草稿 → 发布 |
+| **接口导入** | `/apidoc` | 来源配置 → 浏览接口 → 勾选 → 草稿 → 发布 |
 | **在线调试** | `/debug` | 实时工具浏览、按 Schema 生成表单、调用回显 |
 | **用户管理** | `/system/user` | 用户 CRUD、角色分配、重置密码 |
 | **网关实例** | `/system/instance` | 实例地址、环境标签 |
@@ -202,8 +201,10 @@ mysql -u root -p < sql/data.sql     # 初始化角色 admin / developer / viewer
 
 ### 2. 启动后端
 
+仓库根即后端工程，直接在根目录执行：
+
 ```bash
-cd xingshu-admin/xingshu-admin-service
+cd xingshu-admin
 
 export MYSQL_HOST=localhost
 export MYSQL_USER=root
@@ -223,7 +224,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=test
 ### 3. 启动前端
 
 ```bash
-cd xingshu-admin/xingshu-admin-web
+cd xingshu-admin/ui
 
 pnpm install
 pnpm dev
@@ -243,28 +244,29 @@ pnpm dev
 在「系统管理 → 网关实例」中登记网关地址（如 `http://localhost:18080`），并确保：
 
 - 管理端 `GATEWAY_INTERNAL_TOKEN` 与网关 `MCP_GATEWAY_INTERNAL_TOKEN` **完全一致**；
-- 网关可被管理端访问到 `/internal/gateway/**`。
+- 网关可被管理端访问到 `/internal/gateway/**`；
+- 该令牌同时用于「在线调试」的 MCP 通道（`X-Internal-Token` 直通网关鉴权）：调试不需要单独签发租户 API Key，也不会因分组未授权而 403；两者不一致时调试会提示「网关拒绝调试通道」。
 
 ### 5. 生产打包
 
 ```bash
-# 后端
-cd xingshu-admin/xingshu-admin-service
+# 后端（仓库根）
+cd xingshu-admin
 mvn clean package -DskipTests
 
 # 前端
-cd ../xingshu-admin-web
-pnpm build        # 产物在 dist/，交由 Nginx 同源反代
+cd ui
+pnpm build        # 产物在 ui/dist/，交由 Nginx 同源反代
 ```
 
 ### 6. Docker
 
-两个子模块各带一个 `Dockerfile`，构建上下文分别是各自目录。
+后端 `Dockerfile` 在仓库根（构建上下文 = 仓库根），前端在 `ui/`（构建上下文 = `ui/`）。
 
 **后端**
 
 ```bash
-cd xingshu-admin/xingshu-admin-service
+cd xingshu-admin
 
 docker build -t xingshu/admin-service:1.0.0 .
 
@@ -281,7 +283,7 @@ docker run -d --name admin-service \
 **前端**（Nginx 托管 + `/api` 同源反代）
 
 ```bash
-cd xingshu-admin/xingshu-admin-web
+cd xingshu-admin/ui
 
 docker build -t xingshu/admin-web:1.0.0 .
 
@@ -360,12 +362,11 @@ Nacos 3 官方镜像的强制参数（`NACOS_AUTH_TOKEN` / `NACOS_AUTH_IDENTITY_
 
 | 变量 | 说明 | 默认 |
 |---|---|---|
-| `AUTH_MODE` | `local` / `sso` / `none` | `local` |
+| `AUTH_MODE` | `local` / `none` | `local` |
 | `BOOTSTRAP_ADMIN_ENABLED` | 首次启动创建引导管理员 | `true` |
 | `BOOTSTRAP_ADMIN_USERNAME` / `_PASSWORD` / `_EMAIL` / `_NAME` | 引导管理员信息 | `admin` / `admin123456` |
-| `SSO_BASE_URL` / `SSO_APP_ID` / `SSO_CLIENT_SECRET` | 仅 `sso` 模式需要 | 空 |
 | `JWT_SECRET` | HS256 密钥，**≥32 字节强随机** | dev 占位值 |
-| `ENV_TAG` | 顶栏环境徽章 | `TEST` |
+| `ENV_TAG` | 顶栏环境徽章（`xingshu.app.env-tag`） | `TEST` |
 
 ### 外部依赖
 
@@ -407,10 +408,9 @@ flowchart LR
     S2 --> R["Result 包装返回"]
 ```
 
-**三种认证模式共用同一套 JWT 会话与 RBAC**，切换模式不需要改业务代码：
+**两种认证模式共用同一套 JWT 会话与 RBAC**，切换模式不需要改业务代码：
 
-- `local`：账号密码 + BCrypt，开箱即用；
-- `sso`：外部 OAuth2.0 授权码模式，首次登录按邮箱建档；
+- `local`：账号密码 + BCrypt，管理员开号，开箱即用；
 - `none`：关闭认证，全部请求以匿名管理员执行 —— **仅限本地体验，禁止生产**。
 
 新增认证方式：实现 `AuthProvider` 接口注册为 Bean，`AuthService` 按 `mode()` 路由。
@@ -460,7 +460,7 @@ erDiagram
         varchar server_group
         varchar owner
     }
-    yapi_projects {
+    api_doc_sources {
         bigint id PK
         varchar name
         varchar source_type
@@ -469,7 +469,7 @@ erDiagram
     }
     import_drafts {
         bigint id PK
-        bigint yapi_project_id FK
+        bigint source_id FK
         json draft_json
         varchar status
     }
@@ -484,7 +484,7 @@ erDiagram
         bigint cost_ms
     }
 
-    yapi_projects ||--o{ import_drafts : "产生"
+    api_doc_sources ||--o{ import_drafts : "产生"
 ```
 
 | 分组 | 表 | 说明 |
@@ -492,7 +492,7 @@ erDiagram
 | 权限 | `users` / `roles` / `user_roles` | 用户、角色、多对多关联 |
 | 运行态 | `gateway_instances` | 监控轮询与调试目标，`base_url` 唯一 |
 | 业务元数据 | `service_bindings` | 与 Nacos 按 `mcp_service_name` 关联，`server_group` 决定归属分组 |
-| 导入 | `yapi_projects` / `import_drafts` | 来源配置（凭证 AES 加密）+ 草稿（`DRAFT` → `PUBLISHED`） |
+| 导入 | `api_doc_sources` / `import_drafts` | 接口文档来源（YApi / OpenAPI，凭证 AES 加密）+ 草稿（`DRAFT` → `PUBLISHED`） |
 | 审计 | `audit_logs` | `@Audited` 切面写入，参数已脱敏 |
 
 **升级脚本**（针对旧版本建库的环境，全新部署可跳过）：
@@ -502,6 +502,10 @@ erDiagram
 | `upgrade-01-local-auth.sql` | `users` 增加 `username` / `password_hash`，启用 local 模式 |
 | `upgrade-02-api-doc-sources.sql` | `yapi_projects` 增加 `source_type` / `spec_url` / `auth_header`，`project_id` 允许为空 |
 | `upgrade-03-mcp-server-groups.sql` | `service_bindings` 增加 `server_group`，支持多虚拟 Server |
+| `upgrade-04-consumer-stats.sql` | 新增 `gateway_consumer_stats`，消费端累计统计 |
+| `upgrade-05-remove-sso-columns.sql` | 移除 SSO 相关列，改用本地账号 |
+| `upgrade-06-auth-ratelimit.sql` | 租户 / API Key / 分组授权与限流 / 调用明细 |
+| `upgrade-07-rename-api-doc-sources.sql` | `yapi_projects` → `api_doc_sources`，`import_drafts.yapi_project_id` → `source_id` |
 
 ---
 
@@ -519,19 +523,19 @@ erDiagram
 |---|---|
 | `1001~1008` | 认证 / 权限 |
 | `2000~2020` | Nacos 交互（含 `2020` 注册中心未配置） |
-| `3000~3010` | YApi / 文档源（含 `3010` 文档源未配置） |
+| `3000~3010` | 接口文档来源（含 `3010` 文档源未配置） |
 | `4000~4003` | 参数 / 模版 / 工具名 / 草稿状态校验 |
 | `5000~5010` | 网关实例 / 调试会话 |
 | `9999` | 系统兜底 |
 
 | 模块 | 前缀 | 典型端点 |
 |---|---|---|
-| 认证 | `/api/v1` | `health`、`auth/config`、`auth/login`、`auth/me`、`auth/logout`、`auth/password`、`auth/sso/callback` |
+| 认证 | `/api/v1` | `health`、`auth/config`、`auth/login`、`auth/me`、`auth/logout`、`auth/password` |
 | 能力探测 | `/api/v1/capabilities` | 返回各 SPI 实现的 `{id, available, reason}` |
 | MCP 服务 | `/api/v1/mcp-services` | CRUD、`{name}/publish`、`/online`、`/offline` |
 | 工具 | `/api/v1/mcp-services/{name}/tools` | CRUD、`.../toggle` |
 | 模版 | `/api/v1/templates` | `validate` |
-| 接口导入 | `/api/v1/yapi` | `projects`、`cats`、`interfaces`、`import`、`drafts` |
+| 接口导入 | `/api/v1/api-docs` | `sources`、`source-types`、`sources/{id}/cats`、`sources/{id}/interfaces`、`import/drafts` |
 | 调试 | `/api/v1/debug` | `{instanceId}/tools`、`{instanceId}/call` |
 | 监控 | `/api/v1/monitor` | `overview`、`services/{name}`、`instances` |
 | 用户 | `/api/v1/users` | CRUD、重置密码、分配角色 |
@@ -542,13 +546,27 @@ erDiagram
 
 ---
 
-## 子模块
+## 仓库结构
 
-| 目录 | 说明 |
+仓库根即后端工程，前端是同级 `ui/` 子目录：
+
+```text
+xingshu-admin/
+├── pom.xml            # Spring Boot 后端（根即工程）
+├── src/               # 后端源码
+├── Dockerfile         # 后端镜像（上下文 = 仓库根）
+├── ui/                # Vue 3 前端
+├── sql/               # 建库建表与升级脚本
+├── docs/              # 架构与需求文档
+└── docker-compose.yml # MySQL + 后端 + 前端一键栈
+```
+
+| 路径 | 说明 |
 |---|---|
-| [`xingshu-admin-service`](xingshu-admin-service/README.md) | Spring Boot 后端，封装 Nacos / 导入管线 / 调试代理 / 指标聚合 |
-| [`xingshu-admin-web`](xingshu-admin-web/README.md) | Vue 3 前端，管理界面与设计规范 |
-| [`sql`](sql) | 建库建表与升级脚本 |
+| `pom.xml` + `src/` | Spring Boot 后端，封装 Nacos / 导入管线 / 调试代理 / 指标聚合，详见 [`docs/backend.md`](docs/backend.md) |
+| [`ui/`](ui/README.md) | Vue 3 前端，管理界面与设计规范 |
+| [`sql/`](sql) | 建库建表与升级脚本 |
+| [`docs/`](docs) | 后端架构（`backend.md`）、需求文档（`prd/`） |
 
 ---
 
