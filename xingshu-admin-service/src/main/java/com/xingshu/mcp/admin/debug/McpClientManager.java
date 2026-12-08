@@ -11,8 +11,12 @@ import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.net.ConnectException;
+import java.net.UnknownHostException;
+import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
@@ -24,23 +28,35 @@ import java.util.function.Function;
  * {@code → /mcp/{group}}，且空分组端点同样存在。因此客户端必须按「实例 + 端点」缓存：
  * 若只按实例缓存并写死 {@code /mcp}，调试请求会连到空分组，工具列表恒为空。
  * </p>
+ *
+ * <p>
+ * 鉴权：调试属管理面行为，请求统一带 {@code X-Internal-Token} 直通网关鉴权（网关侧识别后
+ * 不计限流、不写调用明细）。因此不需要为调试单独签发租户 API Key，也不会因为「分组没授权」
+ * 而 403——分组增减与调试通道解耦。
+ * </p>
  */
 @Slf4j
 @Component
 public class McpClientManager implements DisposableBean {
 
-    /** 重建去抖：同一实例同端点两次重建最小间隔 */
-    private static final long RECREATE_DEBOUNCE_MS = 5_000L;
+    /** 管理端内部令牌请求头，与 /internal/gateway/** 一致。 */
+    private static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
+
+    /** 建连失败后的冷却：避免网关不可达/鉴权失败时，每次前端轮询都重新握手。 */
+    private static final long FAILURE_BACKOFF_MS = 3_000L;
 
     private final long callTimeoutMs;
+    private final String internalToken;
     private final Map<ClientKey, ClientHolder> clients = new ConcurrentHashMap<>();
 
-    public McpClientManager(@Value("${xingshu.debug.call-timeout-ms:35000}") long callTimeoutMs) {
+    public McpClientManager(@Value("${xingshu.debug.call-timeout-ms:35000}") long callTimeoutMs,
+            @Value("${xingshu.gateway.internal-token:}") String internalToken) {
         this.callTimeoutMs = callTimeoutMs;
+        this.internalToken = internalToken == null ? "" : internalToken.trim();
     }
 
     /**
-     * 在目标实例指定 MCP 端点上执行操作；连接类异常时重建重试一次。
+     * 在目标实例指定 MCP 端点上执行操作；调用类异常时重建重试一次。
      *
      * @param endpoint 端点路径，如 {@code /mcp}、{@code /mcp/finance}
      */
@@ -49,14 +65,18 @@ public class McpClientManager implements DisposableBean {
         ClientKey key = new ClientKey(instance.getId(), path);
         ClientHolder holder = clients.computeIfAbsent(key, ignored -> new ClientHolder());
         synchronized (holder) {
+            // 建连失败直接抛出（已翻译），不做同调用内重试：鉴权/网络问题重试也只会得到同样结果
+            McpSyncClient client = clientOf(holder, instance, path);
             try {
-                return action.apply(clientOf(holder, instance, path));
+                return action.apply(client);
             } catch (Exception first) {
-                log.warn("调试调用失败，重建 MCP 客户端后重试: instance={}, endpoint={}, error={}",
-                        instance.getBaseUrl(), path, first.getMessage());
+                log.warn("调试调用失败，重建 MCP 客户端后重试: instance={}, endpoint={}, cause={}",
+                        instance.getBaseUrl(), path, describe(first));
                 closeQuietly(holder);
+                // 同一次调用内的重建是场景所需的，不受失败冷却限制
+                McpSyncClient fresh = create(holder, instance, path, true);
                 try {
-                    return action.apply(clientOf(holder, instance, path));
+                    return action.apply(fresh);
                 } catch (Exception second) {
                     closeQuietly(holder);
                     throw translate(second, instance);
@@ -87,7 +107,7 @@ public class McpClientManager implements DisposableBean {
     // ------------------------------------------------------------------
 
     private McpSyncClient clientOf(ClientHolder holder, GatewayInstance instance, String endpoint) {
-        if (holder.client != null && !holder.baseUrl.equals(instance.getBaseUrl())) {
+        if (holder.client != null && !Objects.equals(holder.baseUrl, instance.getBaseUrl())) {
             // 实例地址被修改：丢弃旧连接，按新地址重建
             log.info("网关实例地址变更，重建调试客户端: {} → {}", holder.baseUrl, instance.getBaseUrl());
             closeQuietly(holder);
@@ -95,16 +115,34 @@ public class McpClientManager implements DisposableBean {
         if (holder.client != null) {
             return holder.client;
         }
-        long now = System.currentTimeMillis();
-        if (now - holder.lastCreateAt < RECREATE_DEBOUNCE_MS) {
+        return create(holder, instance, endpoint, false);
+    }
+
+    /**
+     * 建立并初始化调试客户端。
+     *
+     * @param force true 表示本次重建由调用失败触发的重试，跳过失败冷却
+     */
+    private McpSyncClient create(ClientHolder holder, GatewayInstance instance, String endpoint, boolean force) {
+        if (internalToken.isEmpty()) {
             throw new BizException(ErrorCode.DEBUG_SESSION_ERROR,
-                    "调试客户端重建过于频繁，请稍后重试: " + instance.getBaseUrl() + endpoint);
+                    "调试通道未配置内部令牌（xingshu.gateway.internal-token / GATEWAY_INTERNAL_TOKEN），"
+                            + "请求会被网关鉴权拒绝；请与网关 xingshu.mcp.gateway.internal-token 保持一致");
         }
-        holder.lastCreateAt = now;
+        long now = System.currentTimeMillis();
+        if (!force && holder.lastFailureAt > 0 && now - holder.lastFailureAt < FAILURE_BACKOFF_MS) {
+            long waitSeconds = Math.max(1L, (FAILURE_BACKOFF_MS - (now - holder.lastFailureAt)) / 1000 + 1);
+            throw new BizException(ErrorCode.DEBUG_SESSION_ERROR,
+                    "调试会话建连失败，冷却中（约 " + waitSeconds + "s 后自动重试）: "
+                            + instance.getBaseUrl() + endpoint);
+        }
         String baseUrl = gatewayRoot(instance.getBaseUrl());
-        // 网关 2.x 默认协议为 Streamable HTTP（MCP 2025-06-18），端点由分组清单决定
+        // 网关 2.x 默认协议为 Streamable HTTP（MCP 2025-06-18），端点由分组清单决定；
+        // 内部令牌直通鉴权：调试属管理面行为，不占用租户 API Key 的分组授权与配额
         HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport.builder(baseUrl)
                 .endpoint(endpoint)
+                .httpRequestCustomizer((builder, method, uri, body, context) -> builder
+                        .header(INTERNAL_TOKEN_HEADER, internalToken))
                 .build();
         McpSyncClient client = McpClient.sync(transport)
                 .requestTimeout(Duration.ofMillis(callTimeoutMs))
@@ -113,6 +151,7 @@ public class McpClientManager implements DisposableBean {
         try {
             client.initialize();
         } catch (Exception e) {
+            holder.lastFailureAt = System.currentTimeMillis();
             try {
                 client.close();
             } catch (Exception ignored) {
@@ -121,18 +160,70 @@ public class McpClientManager implements DisposableBean {
         }
         holder.client = client;
         holder.baseUrl = instance.getBaseUrl();
+        holder.lastFailureAt = 0L;
         log.info("MCP 调试客户端已建立: {}{}", baseUrl, endpoint);
         return client;
     }
 
     private BizException translate(Exception e, GatewayInstance instance) {
-        String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-        if (message.toLowerCase().contains("timeout")) {
+        String detail = describe(e);
+        String lower = detail.toLowerCase();
+        if (lower.contains("timeout") || lower.contains("timed out")) {
             return new BizException(ErrorCode.GATEWAY_UNREACHABLE,
-                    "调用超时（上限 " + callTimeoutMs + "ms）: " + instance.getBaseUrl());
+                    "调用超时（上限 " + callTimeoutMs + "ms）[" + instance.getBaseUrl() + "]: " + detail);
+        }
+        if (hasCause(e, ConnectException.class) || hasCause(e, UnknownHostException.class)
+                || hasCause(e, ClosedChannelException.class)) {
+            return new BizException(ErrorCode.GATEWAY_UNREACHABLE,
+                    "无法连接网关 [" + instance.getBaseUrl() + "]: " + detail + "；请确认地址端口可达、网关已启动");
+        }
+        if (lower.contains(" 401") || lower.contains(" 403") || lower.contains("unauthorized")
+                || lower.contains("forbidden")) {
+            return new BizException(ErrorCode.DEBUG_SESSION_ERROR,
+                    "网关拒绝调试通道 [" + instance.getBaseUrl() + "]: " + detail
+                            + "；请核对管理端 GATEWAY_INTERNAL_TOKEN 与网关 xingshu.mcp.gateway.internal-token 是否一致");
         }
         return new BizException(ErrorCode.DEBUG_SESSION_ERROR,
-                "调试会话失败 [" + instance.getBaseUrl() + "]: " + message);
+                "调试会话失败 [" + instance.getBaseUrl() + "]: " + detail);
+    }
+
+    /**
+     * 拼接异常链消息：SDK 只抛通用文案（如 Client failed to initialize by explicit API call），
+     * 真正的 401/连接失败都在 cause 里，带上才能定位。
+     */
+    private static String describe(Throwable error) {
+        StringBuilder sb = new StringBuilder();
+        Throwable cursor = error;
+        for (int depth = 0; cursor != null && depth < 6; depth++) {
+            String message = cursor.getMessage();
+            if (message != null && !message.isBlank() && sb.indexOf(message.trim()) < 0) {
+                if (sb.length() > 0) {
+                    sb.append(" <- ");
+                }
+                sb.append(message.trim());
+            }
+            Throwable cause = cursor.getCause();
+            if (cause == cursor) {
+                break;
+            }
+            cursor = cause;
+        }
+        return sb.length() == 0 ? error.getClass().getSimpleName() : sb.toString();
+    }
+
+    private static boolean hasCause(Throwable error, Class<? extends Throwable> type) {
+        Throwable cursor = error;
+        for (int depth = 0; cursor != null && depth < 10; depth++) {
+            if (type.isInstance(cursor)) {
+                return true;
+            }
+            Throwable cause = cursor.getCause();
+            if (cause == cursor) {
+                break;
+            }
+            cursor = cause;
+        }
+        return false;
     }
 
     private void closeQuietly(ClientHolder holder) {
@@ -185,7 +276,8 @@ public class McpClientManager implements DisposableBean {
         /** 建连时的实例地址，用于识别配置变更。 */
         private String baseUrl;
 
-        private volatile long lastCreateAt;
+        /** 最近一次建连失败时间，用于失败冷却（0 表示当前无失败记录）。 */
+        private volatile long lastFailureAt;
 
     }
 }

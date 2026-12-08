@@ -67,10 +67,9 @@ mindmap
       协议转化模版
       启用 / 停用
     接口导入
-      YApi 直连
-      OpenAPI 文档
-      勾选批量导入
-      草稿 → 发布
+     接口来源配置（YApi / OpenAPI）
+     浏览接口并勾选
+     草稿 → 发布
     在线调试
       实时 tools/list
       按 Schema 生成表单
@@ -158,7 +157,7 @@ flowchart TB
 | **服务详情** | `/service/:name` | 版本、发布状态、工具清单 |
 | **工具列表** | `/tool` | 全量工具检索 |
 | **工具编辑器** | `/service/:name/tool/:tool` | 参数 Schema 表编辑器 + 转化模版（Monaco） |
-| **接口导入** | `/yapi` | 来源配置 → 浏览接口 → 勾选 → 草稿 → 发布 |
+| **接口导入** | `/apidoc` | 来源配置 → 浏览接口 → 勾选 → 草稿 → 发布 |
 | **在线调试** | `/debug` | 实时工具浏览、按 Schema 生成表单、调用回显 |
 | **用户管理** | `/system/user` | 用户 CRUD、角色分配、重置密码 |
 | **网关实例** | `/system/instance` | 实例地址、环境标签 |
@@ -243,7 +242,8 @@ pnpm dev
 在「系统管理 → 网关实例」中登记网关地址（如 `http://localhost:18080`），并确保：
 
 - 管理端 `GATEWAY_INTERNAL_TOKEN` 与网关 `MCP_GATEWAY_INTERNAL_TOKEN` **完全一致**；
-- 网关可被管理端访问到 `/internal/gateway/**`。
+- 网关可被管理端访问到 `/internal/gateway/**`；
+- 该令牌同时用于「在线调试」的 MCP 通道（`X-Internal-Token` 直通网关鉴权）：调试不需要单独签发租户 API Key，也不会因分组未授权而 403；两者不一致时调试会提示「网关拒绝调试通道」。
 
 ### 5. 生产打包
 
@@ -458,7 +458,7 @@ erDiagram
         varchar server_group
         varchar owner
     }
-    yapi_projects {
+    api_doc_sources {
         bigint id PK
         varchar name
         varchar source_type
@@ -467,7 +467,7 @@ erDiagram
     }
     import_drafts {
         bigint id PK
-        bigint yapi_project_id FK
+        bigint source_id FK
         json draft_json
         varchar status
     }
@@ -482,7 +482,7 @@ erDiagram
         bigint cost_ms
     }
 
-    yapi_projects ||--o{ import_drafts : "产生"
+    api_doc_sources ||--o{ import_drafts : "产生"
 ```
 
 | 分组 | 表 | 说明 |
@@ -490,7 +490,7 @@ erDiagram
 | 权限 | `users` / `roles` / `user_roles` | 用户、角色、多对多关联 |
 | 运行态 | `gateway_instances` | 监控轮询与调试目标，`base_url` 唯一 |
 | 业务元数据 | `service_bindings` | 与 Nacos 按 `mcp_service_name` 关联，`server_group` 决定归属分组 |
-| 导入 | `yapi_projects` / `import_drafts` | 来源配置（凭证 AES 加密）+ 草稿（`DRAFT` → `PUBLISHED`） |
+| 导入 | `api_doc_sources` / `import_drafts` | 接口文档来源（YApi / OpenAPI，凭证 AES 加密）+ 草稿（`DRAFT` → `PUBLISHED`） |
 | 审计 | `audit_logs` | `@Audited` 切面写入，参数已脱敏 |
 
 **升级脚本**（针对旧版本建库的环境，全新部署可跳过）：
@@ -500,6 +500,10 @@ erDiagram
 | `upgrade-01-local-auth.sql` | `users` 增加 `username` / `password_hash`，启用 local 模式 |
 | `upgrade-02-api-doc-sources.sql` | `yapi_projects` 增加 `source_type` / `spec_url` / `auth_header`，`project_id` 允许为空 |
 | `upgrade-03-mcp-server-groups.sql` | `service_bindings` 增加 `server_group`，支持多虚拟 Server |
+| `upgrade-04-consumer-stats.sql` | 新增 `gateway_consumer_stats`，消费端累计统计 |
+| `upgrade-05-remove-sso-columns.sql` | 移除 SSO 相关列，改用本地账号 |
+| `upgrade-06-auth-ratelimit.sql` | 租户 / API Key / 分组授权与限流 / 调用明细 |
+| `upgrade-07-rename-api-doc-sources.sql` | `yapi_projects` → `api_doc_sources`，`import_drafts.yapi_project_id` → `source_id` |
 
 ---
 
@@ -517,7 +521,7 @@ erDiagram
 |---|---|
 | `1001~1008` | 认证 / 权限 |
 | `2000~2020` | Nacos 交互（含 `2020` 注册中心未配置） |
-| `3000~3010` | YApi / 文档源（含 `3010` 文档源未配置） |
+| `3000~3010` | 接口文档来源（含 `3010` 文档源未配置） |
 | `4000~4003` | 参数 / 模版 / 工具名 / 草稿状态校验 |
 | `5000~5010` | 网关实例 / 调试会话 |
 | `9999` | 系统兜底 |
@@ -529,7 +533,7 @@ erDiagram
 | MCP 服务 | `/api/v1/mcp-services` | CRUD、`{name}/publish`、`/online`、`/offline` |
 | 工具 | `/api/v1/mcp-services/{name}/tools` | CRUD、`.../toggle` |
 | 模版 | `/api/v1/templates` | `validate` |
-| 接口导入 | `/api/v1/yapi` | `projects`、`cats`、`interfaces`、`import`、`drafts` |
+| 接口导入 | `/api/v1/api-docs` | `sources`、`source-types`、`sources/{id}/cats`、`sources/{id}/interfaces`、`import/drafts` |
 | 调试 | `/api/v1/debug` | `{instanceId}/tools`、`{instanceId}/call` |
 | 监控 | `/api/v1/monitor` | `overview`、`services/{name}`、`instances` |
 | 用户 | `/api/v1/users` | CRUD、重置密码、分配角色 |

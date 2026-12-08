@@ -3,7 +3,7 @@ package com.xingshu.mcp.admin.system.controller;
 import com.xingshu.mcp.admin.common.Result;
 import com.xingshu.mcp.admin.spi.McpRegistry;
 import com.xingshu.mcp.admin.spi.ServiceListStore;
-import com.xingshu.mcp.admin.yapi.ApiDocSourceRegistry;
+import com.xingshu.mcp.admin.apidoc.ApiDocSourceRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;

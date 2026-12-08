@@ -1,190 +1,311 @@
 <script setup lang="ts">
 /**
- * 租户与密钥（原型 07）：隔离边界 + 凭据生命周期 + 限流副作用
- *  - 租户表：分组隔离、成员/密钥数、配额占用
- *  - 密钥表：前缀、权限、最近使用、到期（完整值不可回显）
- *  - 签发卡：明文只展示一次；安全策略常驻
- *  - 底部：限流与配额事件（429/告警），与租户表当前态互补
- * 后端没有租户/密钥表，接口失败时回退示例数据并标注。
+ * 租户与密钥（PRD：租户 / API 密钥 / 分组授权 / 分组限流）。
+ *
+ * - 租户：名称 + 状态，停用后其全部密钥在网关侧立即失效（401 TENANT_DISABLED）
+ * - 密钥：只存 SHA-256 指纹，列表仅展示前缀；明文只在签发/轮换时返回一次
+ * - 分组限流：显式覆盖优先，未覆盖时按已授权密钥 rpm 之和下发
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { consoleApi } from '@/api/console'
-import { demoIssueKey, demoKeys, demoQuotaEvents, demoTenants } from '@/mocks/console'
 import { fmtNum } from '@/utils/json'
-import type { ApiKeyItem, KeyScope, QuotaEvent, Tenant } from '@/types'
+import type { ApiKeyItem, GroupInfo, IssuedKey, Tenant, TenantPayload, TenantStatus } from '@/types'
 
 const loading = ref(false)
-const demoMode = ref(false)
-
 const tenants = ref<Tenant[]>([])
 const keys = ref<ApiKeyItem[]>([])
-const events = ref<QuotaEvent[]>([])
+const groups = ref<GroupInfo[]>([])
+const keyTenantFilter = ref<'all' | number>('all')
 
-const activeTenant = ref<number | 'all'>('all')
-
-function tenantName(id: number | 'all'): string {
-  return id === 'all' ? '' : (tenants.value.find((t) => t.id === id)?.name ?? '')
-}
-
+const activeKeyCount = computed(
+  () => keys.value.filter((k) => k.status === 'ACTIVE' || k.status === 'ROTATING').length
+)
+const groupRpmTotal = computed(() => groups.value.reduce((sum, g) => sum + g.effectiveRpm, 0))
 const visibleKeys = computed(() =>
-  activeTenant.value === 'all' ? keys.value : keys.value.filter((k) => k.tenantName === tenantName(activeTenant.value))
+  keyTenantFilter.value === 'all' ? keys.value : keys.value.filter((k) => k.tenantId === keyTenantFilter.value)
 )
 
-function quotaPct(t: Tenant): number {
-  return Math.min(100, Math.round((t.monthlyCalls / Math.max(1, t.quota)) * 100))
-}
-
-function quotaTone(t: Tenant): string {
-  const p = (t.monthlyCalls / Math.max(1, t.quota)) * 100
-  return p >= 80 ? 'warn' : p >= 40 ? 'info' : 'ok'
-}
-
-const totalCalls = computed(() => tenants.value.reduce((s, t) => s + t.monthlyCalls, 0))
-const totalQuota = computed(() => tenants.value.reduce((s, t) => s + t.quota, 0))
-const activeKeyCount = computed(() => keys.value.filter((k) => k.status === 'ACTIVE').length)
-const warningCount = computed(() => tenants.value.filter((t) => t.status === 'WARNING').length)
-const overallPct = computed(() => (totalQuota.value ? Math.round((totalCalls.value / totalQuota.value) * 100) : 0))
-
-/** 1.77M / 3.3M：指标条上用紧凑量级，避免数字撑破卡片 */
-function compact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`
-  return String(n)
-}
-
-const expiringSoon = computed(
-  () => keys.value.filter((k) => k.status === 'ACTIVE' && daysTo(k.expiresAt) <= 14 && daysTo(k.expiresAt) >= 0).length
-)
-
-function daysTo(date?: string): number {
-  if (!date) return Number.POSITIVE_INFINITY
-  return Math.ceil((new Date(date).getTime() - Date.now()) / 86400000)
-}
-
-function keyTone(k: ApiKeyItem): { cls: string; text: string } {
-  if (k.status === 'DISABLED') return { cls: '', text: '已吊销' }
-  if (k.status === 'EXPIRED') return { cls: 'warn', text: '已过期' }
-  const d = daysTo(k.expiresAt)
-  if (d <= 14) return { cls: 'warn', text: `活跃 · ${d} 天后到期` }
-  return { cls: 'ok', text: '活跃' }
-}
-
-function tenantTone(t: Tenant): { cls: string; text: string } {
-  if (t.status === 'DISABLED') return { cls: '', text: '已停用' }
-  if (t.status === 'WARNING') return { cls: 'warn', text: '接近阈值' }
-  return { cls: 'ok', text: '正常' }
+function fmtTime(value?: string | null): string {
+  return value ? value.replace('T', ' ').slice(0, 19) : '--'
 }
 
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const [t, k, e] = await Promise.all([consoleApi.tenants(), consoleApi.apiKeys(), consoleApi.quotaEvents()])
+    const [t, k, g] = await Promise.all([consoleApi.tenants(), consoleApi.apiKeys(), consoleApi.groups()])
     tenants.value = t
     keys.value = k
-    events.value = e
-    demoMode.value = false
+    groups.value = g
   } catch {
-    tenants.value = demoTenants
-    keys.value = demoKeys
-    events.value = demoQuotaEvents
-    demoMode.value = true
+    // 全局拦截器已提示（401/403/5xx）
   } finally {
     loading.value = false
   }
 }
 
-/* ---------------- 签发 ---------------- */
+/* ---------------- 租户 ---------------- */
 
-const form = reactive({
-  name: '',
-  tenantId: 1,
-  scope: 'tools:call' as KeyScope,
-  days: 90
-})
+const tenantDialog = ref(false)
+const tenantSaving = ref(false)
+const tenantEditing = ref<Tenant | null>(null)
+const tenantForm = reactive<TenantPayload>({ name: '', note: '' })
 
-const issued = ref<{ plaintext: string; expiresAt: string; name: string } | null>(null)
-const issuing = ref(false)
+function openTenantDialog(tenant?: Tenant): void {
+  tenantEditing.value = tenant ?? null
+  tenantForm.name = tenant?.name ?? ''
+  tenantForm.note = tenant?.note ?? ''
+  tenantDialog.value = true
+}
 
-async function issue(): Promise<void> {
-  const name = form.name.trim()
+async function saveTenant(): Promise<void> {
+  const name = tenantForm.name.trim()
   if (!name) {
-    ElMessage.warning('先给密钥起个名字，便于日后审计对账')
+    ElMessage.warning('请填写租户名称')
     return
   }
-  issuing.value = true
-  const tenant = tenants.value.find((t) => t.id === form.tenantId)
+  tenantSaving.value = true
   try {
-    const res = await consoleApi.issueKey({
-      name,
-      tenantId: form.tenantId,
-      scopes: [form.scope],
-      expiresInDays: form.days
-    })
-    issued.value = { plaintext: res.plaintext, expiresAt: res.expiresAt, name: res.name }
+    const payload: TenantPayload = { name, note: tenantForm.note?.trim() || undefined }
+    if (tenantEditing.value) {
+      await consoleApi.updateTenant(tenantEditing.value.id, payload)
+      ElMessage.success('租户已更新')
+    } else {
+      await consoleApi.createTenant(payload)
+      ElMessage.success('租户已创建')
+    }
+    tenantDialog.value = false
+    await load()
   } catch {
-    // 接口未上线：本地生成示例明文，只为走通交互
-    const expires = new Date(Date.now() + form.days * 86400000).toISOString().slice(0, 10)
-    issued.value = { plaintext: demoIssueKey(name), expiresAt: expires, name }
-    demoMode.value = true
+    // 拦截器已提示
   } finally {
-    issuing.value = false
+    tenantSaving.value = false
   }
+}
 
-  if (issued.value && tenant) {
-    keys.value = [
-      {
-        id: Date.now(),
-        name: issued.value.name,
-        tenantName: tenant.name,
-        serverGroup: tenant.serverGroup,
-        prefix: issued.value.plaintext.slice(0, 12),
-        scopes: [form.scope],
-        lastUsedAt: undefined,
-        expiresAt: issued.value.expiresAt,
-        status: 'ACTIVE'
-      },
-      ...keys.value
-    ]
-    form.name = ''
+async function toggleTenant(tenant: Tenant): Promise<void> {
+  const next: TenantStatus = tenant.status === 'ENABLED' ? 'DISABLED' : 'ENABLED'
+  if (next === 'DISABLED') {
+    try {
+      await ElMessageBox.confirm(`停用租户「${tenant.name}」后，其全部 API Key 将立即失效，确认继续？`, '停用租户', {
+        type: 'warning'
+      })
+    } catch {
+      return
+    }
   }
+  try {
+    await consoleApi.updateTenantStatus(tenant.id, next)
+    ElMessage.success(next === 'ENABLED' ? '租户已启用' : '租户已停用')
+    await load()
+  } catch {
+    // 拦截器已提示
+  }
+}
+
+async function removeTenant(tenant: Tenant): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`确认删除租户「${tenant.name}」？存在密钥时需先吊销。`, '删除租户', { type: 'warning' })
+  } catch {
+    return
+  }
+  try {
+    await consoleApi.deleteTenant(tenant.id)
+    ElMessage.success('租户已删除')
+    if (keyTenantFilter.value === tenant.id) keyTenantFilter.value = 'all'
+    await load()
+  } catch {
+    // 拦截器已提示
+  }
+}
+
+/* ---------------- 分组限流 ---------------- */
+
+const groupDialog = ref(false)
+const groupSaving = ref(false)
+const groupEditing = ref<GroupInfo | null>(null)
+const groupRpmInput = ref(60)
+
+function openGroupDialog(group: GroupInfo): void {
+  groupEditing.value = group
+  groupRpmInput.value = group.effectiveRpm > 0 ? group.effectiveRpm : group.keysRpm
+  groupDialog.value = true
+}
+
+async function saveGroupLimit(rpm: number | null): Promise<void> {
+  if (!groupEditing.value) return
+  const value = rpm === null ? null : Math.floor(rpm)
+  if (value !== null && value < 1) {
+    ElMessage.warning('分组 rpm 至少为 1')
+    return
+  }
+  groupSaving.value = true
+  try {
+    await consoleApi.updateGroupLimit(groupEditing.value.name, value)
+    ElMessage.success(value === null ? '已恢复默认（Σ 密钥 rpm）' : '分组限流已更新，网关将在数秒内生效')
+    groupDialog.value = false
+    await load()
+  } catch {
+    // 拦截器已提示
+  } finally {
+    groupSaving.value = false
+  }
+}
+
+/* ---------------- 签发 / 轮换 ---------------- */
+
+const issueDialog = ref(false)
+const issueSaving = ref(false)
+const issueForm = reactive({
+  tenantId: undefined as number | undefined,
+  name: '',
+  rpm: 600,
+  expiresInDays: undefined as number | undefined,
+  groups: [] as string[],
+  note: ''
+})
+
+function openIssueDialog(): void {
+  issueForm.tenantId = tenants.value[0]?.id
+  issueForm.name = ''
+  issueForm.rpm = 600
+  issueForm.expiresInDays = undefined
+  issueForm.groups = groups.value.length ? [groups.value[0].name] : []
+  issueForm.note = ''
+  issueDialog.value = true
+}
+
+async function submitIssue(): Promise<void> {
+  if (!issueForm.tenantId) {
+    ElMessage.warning('请选择租户')
+    return
+  }
+  const name = issueForm.name.trim()
+  if (!name) {
+    ElMessage.warning('请填写密钥名称')
+    return
+  }
+  if (!issueForm.groups.length) {
+    ElMessage.warning('至少授权一个分组')
+    return
+  }
+  issueSaving.value = true
+  try {
+    const issuedKey = await consoleApi.issueKey({
+      tenantId: issueForm.tenantId,
+      name,
+      groups: [...issueForm.groups],
+      rpm: Math.max(1, Math.floor(issueForm.rpm)),
+      expiresInDays: issueForm.expiresInDays ? Math.max(1, Math.floor(issueForm.expiresInDays)) : null,
+      note: issueForm.note.trim() || undefined
+    })
+    issueDialog.value = false
+    showIssued(issuedKey)
+    await load()
+  } catch {
+    // 拦截器已提示
+  } finally {
+    issueSaving.value = false
+  }
+}
+
+const issued = ref<IssuedKey | null>(null)
+const issuedVisible = ref(false)
+
+function showIssued(key: IssuedKey): void {
+  issued.value = key
+  issuedVisible.value = true
 }
 
 async function copyPlaintext(): Promise<void> {
   if (!issued.value) return
   try {
     await navigator.clipboard.writeText(issued.value.plaintext)
-    ElMessage.success('已复制，请立刻交给调用方')
+    ElMessage.success('已复制到剪贴板')
   } catch {
-    ElMessage.warning('浏览器未授权剪贴板，请手动选中复制')
+    ElMessage.warning('浏览器拒绝访问剪贴板，请手动复制')
   }
 }
 
-function dismissIssued(): void {
-  issued.value = null
+/* ---------------- 密钥授权 / 轮换 / 吊销 ---------------- */
+
+const keyDialog = ref(false)
+const keySaving = ref(false)
+const keyEditing = ref<ApiKeyItem | null>(null)
+const keyGroups = ref<string[]>([])
+
+function openKeyDialog(key: ApiKeyItem): void {
+  keyEditing.value = key
+  keyGroups.value = [...key.groups]
+  keyDialog.value = true
 }
 
-/* ---------------- 吊销 ---------------- */
+async function saveKeyGroups(): Promise<void> {
+  if (!keyEditing.value) return
+  keySaving.value = true
+  try {
+    await consoleApi.updateKeyGroups(keyEditing.value.id, { groups: [...keyGroups.value] })
+    ElMessage.success('授权已更新，网关将在数秒内生效')
+    keyDialog.value = false
+    await load()
+  } catch {
+    // 拦截器已提示
+  } finally {
+    keySaving.value = false
+  }
+}
 
-async function revoke(k: ApiKeyItem): Promise<void> {
+async function rotateKey(key: ApiKeyItem): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `吊销后 ${k.name} 将在 5s 内失去所有实例的调用权限，且不可恢复。确认吊销？`,
-      '吊销密钥',
-      { type: 'warning', confirmButtonText: '吊销', cancelButtonText: '取消' }
+      `轮换后「${key.prefix}…」进入 24 小时宽限期，之后失效，调用方需更换新 Key。确认继续？`,
+      '轮换密钥',
+      { type: 'warning' }
     )
   } catch {
     return
   }
   try {
-    await consoleApi.revokeKey(k.id)
-    ElMessage.success('已吊销')
+    const issuedKey = await consoleApi.rotateKey(key.id)
+    showIssued(issuedKey)
+    await load()
   } catch {
-    demoMode.value = true
-    ElMessage.success('已吊销（示例数据）')
+    // 拦截器已提示
   }
-  const target = keys.value.find((x) => x.id === k.id)
-  if (target) target.status = 'DISABLED'
+}
+
+async function revokeKey(key: ApiKeyItem): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`吊销后「${key.prefix}…」不可恢复，网关将在数秒内拒绝其请求。确认继续？`, '吊销密钥', {
+      type: 'warning',
+      confirmButtonText: '吊销'
+    })
+  } catch {
+    return
+  }
+  try {
+    await consoleApi.revokeKey(key.id)
+    ElMessage.success('密钥已吊销，网关将在数秒内生效')
+    await load()
+  } catch {
+    // 拦截器已提示
+  }
+}
+
+async function publishAuthz(): Promise<void> {
+  try {
+    const res = await consoleApi.publishAuthz()
+    ElMessage.success(res.published ? '鉴权快照已推送，网关将在数秒内生效' : '未配置 Nacos，快照未推送')
+  } catch {
+    // 拦截器已提示
+  }
+}
+
+function keyStatus(key: ApiKeyItem): { cls: string; text: string } {
+  if (key.status === 'REVOKED') return { cls: 'bad', text: '已吊销' }
+  if (key.status === 'EXPIRED') return { cls: 'warn', text: '已过期' }
+  if (key.status === 'ROTATING') return { cls: 'warn', text: '轮换宽限期' }
+  return { cls: 'ok', text: '活跃' }
 }
 
 onMounted(load)
@@ -195,15 +316,14 @@ onMounted(load)
     <div class="head">
       <div>
         <h1>租户与密钥</h1>
-        <div class="sub">
-          租户即隔离边界（绑定虚拟 Server 分组），密钥只在前缀层面可见
-          <span v-if="demoMode" class="chip" style="margin-left: 8px">示例数据</span>
-        </div>
+        <div class="sub">租户为隔离边界，密钥授权到具体分组；网关按前缀 + SHA-256 指纹在线校验</div>
       </div>
       <div class="acts">
         <button type="button" class="btn" :disabled="loading" @click="load()">
           {{ loading ? '加载中…' : '刷新' }}
         </button>
+        <button type="button" class="btn ghost" @click="publishAuthz">推送快照</button>
+        <button type="button" class="btn ghost" @click="openTenantDialog()">新建租户</button>
       </div>
     </div>
 
@@ -211,33 +331,31 @@ onMounted(load)
       <div class="metric">
         <div class="lb">租户 <span>TENANT</span></div>
         <span class="val">{{ tenants.length }}<small>个</small></span>
-        <div class="ft">{{ tenants.reduce((s, t) => s + t.members, 0) }} 名成员 · 分组隔离</div>
+        <div class="ft">停用即吊销其全部密钥</div>
       </div>
       <div class="metric">
-        <div class="lb">活跃密钥 <span>API KEY</span></div>
+        <div class="lb">可用密钥 <span>API KEY</span></div>
         <span class="val">{{ activeKeyCount }}<small>把</small></span>
-        <div class="ft">{{ expiringSoon }} 把 14 天内到期</div>
+        <div class="ft">明文仅在签发 / 轮换时返回一次</div>
       </div>
       <div class="metric">
-        <div class="lb">本月调用 <span>QUOTA</span></div>
-        <span class="val">{{ compact(totalCalls) }}<small>次</small></span>
-        <div class="ft">配额总量 {{ compact(totalQuota) }} · 占比 {{ overallPct }}%</div>
+        <div class="lb">分组总阀 <span>RPM</span></div>
+        <span class="val">{{ fmtNum(groupRpmTotal) }}<small>/min</small></span>
+        <div class="ft">{{ groups.length }} 个分组参与限流</div>
       </div>
       <div class="metric">
-        <div class="lb">配额告警 <span>ALERT</span></div>
-        <span class="val" :style="{ color: warningCount ? 'var(--warning-text)' : undefined }">
-          {{ warningCount }}<small>个</small>
-        </span>
-        <div class="ft">超过 60% 告警线即计入</div>
+        <div class="lb">密钥上限 <span>RPM</span></div>
+        <span class="val">{{ fmtNum(keys.reduce((s, k) => s + k.rpm, 0)) }}<small>/min</small></span>
+        <div class="ft">单密钥额度之和</div>
       </div>
     </div>
 
     <div class="card">
       <div class="ch pad">
         <h2>租户</h2>
-        <span class="hint">点行只看该租户的密钥</span>
+        <span class="hint">点击行筛选下方密钥</span>
         <div class="r">
-          <button v-if="activeTenant !== 'all'" type="button" class="btn ghost" @click="activeTenant = 'all'">
+          <button v-if="keyTenantFilter !== 'all'" type="button" class="btn ghost" @click="keyTenantFilter = 'all'">
             显示全部
           </button>
         </div>
@@ -246,35 +364,86 @@ onMounted(load)
         <thead>
           <tr>
             <th>租户</th>
-            <th>分组</th>
-            <th style="text-align: right">成员</th>
             <th style="text-align: right">密钥</th>
-            <th style="text-align: right">本月调用</th>
-            <th>配额占用</th>
             <th>状态</th>
+            <th>创建时间</th>
+            <th>备注</th>
+            <th></th>
           </tr>
         </thead>
         <tbody>
           <tr
             v-for="t in tenants"
             :key="t.id"
-            :class="{ on: activeTenant === t.id }"
-            @click="activeTenant = activeTenant === t.id ? 'all' : t.id"
+            :class="{ on: keyTenantFilter === t.id }"
+            @click="keyTenantFilter = keyTenantFilter === t.id ? 'all' : t.id"
           >
             <td><span class="sname">{{ t.name }}</span></td>
-            <td class="mono">{{ t.serverGroup }}</td>
-            <td class="num">{{ t.members }}</td>
             <td class="num">{{ t.keyCount }}</td>
-            <td class="num">{{ fmtNum(t.monthlyCalls) }}</td>
             <td>
-              <div class="pbar">
-                <div class="t"><i :class="quotaTone(t)" :style="{ width: quotaPct(t) + '%' }"></i></div>
-                <span>{{ quotaPct(t) }}%</span>
-              </div>
+              <span class="st" :class="t.status === 'ENABLED' ? 'ok' : 'bad'">
+                <i></i>{{ t.status === 'ENABLED' ? '正常' : '已停用' }}
+              </span>
             </td>
+            <td class="mono">{{ fmtTime(t.createdAt) }}</td>
+            <td class="mono">{{ t.note || '--' }}</td>
+            <td style="text-align: right; white-space: nowrap" @click.stop>
+              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="openTenantDialog(t)">
+                编辑
+              </button>
+              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="toggleTenant(t)">
+                {{ t.status === 'ENABLED' ? '停用' : '启用' }}
+              </button>
+              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="removeTenant(t)">
+                删除
+              </button>
+            </td>
+          </tr>
+          <tr v-if="!tenants.length">
+            <td colspan="6"><div class="empty">还没有租户，先创建一个再签发密钥</div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="ch pad">
+        <h2>分组限流</h2>
+        <span class="hint">分组总阀对同分组下所有租户共享；留空时按授权密钥额度之和计算</span>
+        <div class="r">Redis 固定窗口 · 60s</div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>分组</th>
+            <th>端点</th>
+            <th style="text-align: right">服务数</th>
+            <th style="text-align: right">已授权密钥</th>
+            <th style="text-align: right">Σ 密钥 rpm</th>
+            <th style="text-align: right">生效 rpm</th>
+            <th>来源</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="g in groups" :key="g.name">
+            <td><span class="sname">{{ g.name }}</span></td>
+            <td class="mono">{{ g.endpoint || '--' }}</td>
+            <td class="num">{{ g.serviceCount }}</td>
+            <td class="num">{{ g.activeKeys }}</td>
+            <td class="num">{{ fmtNum(g.keysRpm) }}</td>
+            <td class="num">{{ fmtNum(g.effectiveRpm) }}</td>
             <td>
-              <span class="st" :class="tenantTone(t).cls"><i></i>{{ tenantTone(t).text }}</span>
+              <span class="chip" :class="g.overridden ? 'ok' : ''">{{ g.overridden ? '显式配置' : '密钥额度之和' }}</span>
             </td>
+            <td style="text-align: right">
+              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="openGroupDialog(g)">
+                调整
+              </button>
+            </td>
+          </tr>
+          <tr v-if="!groups.length">
+            <td colspan="8"><div class="empty">服务清单尚未同步或还没有授权分组</div></td>
           </tr>
         </tbody>
       </table>
@@ -284,16 +453,19 @@ onMounted(load)
       <div class="card">
         <div class="ch pad">
           <h2>API 密钥</h2>
-          <span class="hint">{{ activeTenant === 'all' ? '全部租户' : tenantName(activeTenant) }}</span>
+          <span class="hint">
+            {{ keyTenantFilter === 'all' ? '全部租户' : tenants.find((t) => t.id === keyTenantFilter)?.name }}
+          </span>
           <div class="r">{{ visibleKeys.length }} 把</div>
         </div>
         <table>
           <thead>
             <tr>
               <th>名称</th>
-              <th>租户 / 分组</th>
+              <th>租户</th>
               <th>前缀</th>
-              <th>权限</th>
+              <th>授权分组</th>
+              <th style="text-align: right">rpm</th>
               <th>最近使用</th>
               <th>到期</th>
               <th>状态</th>
@@ -303,37 +475,40 @@ onMounted(load)
           <tbody>
             <tr v-for="k in visibleKeys" :key="k.id">
               <td><span class="sname">{{ k.name }}</span></td>
-              <td class="mono">{{ k.tenantName }} / {{ k.serverGroup }}</td>
+              <td class="mono">{{ k.tenantName }}</td>
               <td class="mono">{{ k.prefix }}…</td>
               <td>
-                <span v-for="s in k.scopes" :key="s" class="chip" style="margin-right: 4px">{{ s }}</span>
+                <span v-for="g in k.groups" :key="g" class="chip" style="margin-right: 4px">{{ g }}</span>
+                <span v-if="!k.groups.length" class="hint">未授权</span>
               </td>
-              <td>{{ k.lastUsedAt || '从未使用' }}</td>
-              <td class="mono" :style="{ color: daysTo(k.expiresAt) <= 14 ? 'var(--warning-text)' : undefined }">
-                {{ k.expiresAt || '--' }}
-              </td>
+              <td class="num">{{ fmtNum(k.rpm) }}</td>
+              <td class="mono">{{ fmtTime(k.lastUsedAt) }}</td>
+              <td class="mono">{{ k.expiresAt ? fmtTime(k.expiresAt) : '长期' }}</td>
               <td>
-                <span class="st" :class="keyTone(k).cls"><i></i>{{ keyTone(k).text }}</span>
+                <span class="st" :class="keyStatus(k).cls"><i></i>{{ keyStatus(k).text }}</span>
               </td>
-              <td style="text-align: right">
-                <button
-                  v-if="k.status === 'ACTIVE'"
-                  type="button"
-                  class="btn ghost"
-                  style="padding: 2px 6px; font-size: 10px"
-                  @click.stop="revoke(k)"
-                >
-                  吊销
-                </button>
+              <td style="text-align: right; white-space: nowrap">
+                <template v-if="k.status === 'ACTIVE' || k.status === 'ROTATING'">
+                  <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="openKeyDialog(k)">
+                    授权
+                  </button>
+                  <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="rotateKey(k)">
+                    轮换
+                  </button>
+                  <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="revokeKey(k)">
+                    吊销
+                  </button>
+                </template>
+                <span v-else class="hint">不可再使用</span>
               </td>
             </tr>
             <tr v-if="!visibleKeys.length">
-              <td colspan="8"><div class="empty">该租户下还没有密钥</div></td>
+              <td colspan="9"><div class="empty">该租户下还没有密钥</div></td>
             </tr>
           </tbody>
         </table>
         <div class="note" style="margin-top: 12px">
-          密钥无法跨租户调用：前缀 → SHA-256 指纹 → 租户/分组绑定，网关在 auth 阶段完成校验。
+          网关只保存 SHA-256 指纹：请求携带 Bearer Key → 展示前缀查表 → 指纹比对 → 分组授权校验。
         </div>
       </div>
 
@@ -344,98 +519,152 @@ onMounted(load)
         </div>
         <div class="pad" style="display: flex; flex-direction: column; gap: 9px">
           <div class="field">
+            <label>租户</label>
+            <select v-model.number="issueForm.tenantId" class="inp">
+              <option v-for="t in tenants" :key="t.id" :value="t.id">{{ t.name }}</option>
+            </select>
+          </div>
+          <div class="field">
             <label>名称</label>
-            <input v-model="form.name" class="inp" placeholder="例如 fin-report-job" />
+            <input v-model="issueForm.name" class="inp" placeholder="例如 fin-report-job" />
           </div>
           <div class="field">
-            <label>租户 / 分组</label>
-            <select v-model.number="form.tenantId" class="inp">
-              <option v-for="t in tenants" :key="t.id" :value="t.id">{{ t.name }} · {{ t.serverGroup }}</option>
-            </select>
+            <label>每分钟额度（rpm）</label>
+            <input v-model.number="issueForm.rpm" type="number" min="1" class="inp" />
           </div>
           <div class="field">
-            <label>权限范围</label>
-            <select v-model="form.scope" class="inp">
-              <option value="tools:call">tools:call — 仅调用</option>
-              <option value="read:only">read:only — 只读查询</option>
-              <option value="debug">debug — 含调试台</option>
-            </select>
+            <label>有效期（天，留空为长期）</label>
+            <input v-model.number="issueForm.expiresInDays" type="number" min="1" class="inp" placeholder="长期有效" />
           </div>
           <div class="field">
-            <label>有效期</label>
-            <select v-model.number="form.days" class="inp">
-              <option :value="30">30 天</option>
-              <option :value="90">90 天（推荐）</option>
-              <option :value="365">365 天</option>
-            </select>
+            <label>授权分组</label>
+            <el-select v-model="issueForm.groups" multiple placeholder="选择可访问的分组" style="width: 100%">
+              <el-option v-for="g in groups" :key="g.name" :label="g.name" :value="g.name" />
+            </el-select>
           </div>
-          <button type="button" class="btn pri" :disabled="issuing" @click="issue">
-            {{ issuing ? '生成中…' : '生成密钥' }}
+          <div class="field">
+            <label>备注</label>
+            <input v-model="issueForm.note" class="inp" placeholder="可选" />
+          </div>
+          <button type="button" class="btn pri" :disabled="issueSaving || !tenants.length" @click="submitIssue">
+            {{ issueSaving ? '生成中…' : '生成密钥' }}
           </button>
         </div>
 
-        <template v-if="issued">
-          <div class="sec" style="display: flex; justify-content: space-between; align-items: center">
-            <span>一次性明文</span>
-            <button type="button" class="btn ghost" style="padding: 0 5px; font-size: 9.5px" @click="dismissIssued">
-              关闭
-            </button>
-          </div>
-          <div class="code" style="margin: 0 15px 8px; word-break: break-all">{{ issued.plaintext }}</div>
-          <div class="pad" style="display: flex; gap: 8px; align-items: center; padding-top: 0">
-            <button type="button" class="btn" @click="copyPlaintext">复制</button>
-            <span class="hint">到期 {{ issued.expiresAt }}</span>
-          </div>
-          <div class="note">// 关闭此卡片后将不再展示完整值，服务端只保留 SHA-256 指纹</div>
-        </template>
-
         <div class="sec">安全策略</div>
         <div class="kv"><span>存储方式</span><b>SHA-256 指纹</b></div>
-        <div class="kv"><span>轮换周期</span><b>90 天</b></div>
-        <div class="kv"><span>IP 白名单</span><b>未启用</b></div>
-        <div class="kv"><span>越权拦截</span><b>1 次（近 24h）</b></div>
-        <div class="note">已吊销或不存在的 Key 一律返回 401，不区分「无效」与「已吊销」，避免被枚举。</div>
+        <div class="kv"><span>明文展示</span><b>仅签发 / 轮换一次</b></div>
+        <div class="kv"><span>轮换宽限期</span><b>24 小时</b></div>
+        <div class="kv"><span>吊销生效</span><b>≤ 30s</b></div>
+        <div class="note">已吊销或不存在的 Key 统一返回 401，避免被枚举。</div>
       </div>
     </div>
 
-    <div class="card">
-      <div class="ch pad">
-        <h2>限流与配额事件</h2>
-        <span class="hint">近 24h · 超额后的处置</span>
-        <div class="r">429 不重试，按 Retry-After 退避</div>
+    <el-dialog v-model="tenantDialog" :title="tenantEditing ? '编辑租户' : '新建租户'" width="440px">
+      <div class="field" style="margin-bottom: 12px">
+        <label>名称</label>
+        <input v-model="tenantForm.name" class="inp" placeholder="例如 财务部" />
       </div>
-      <table>
-        <thead>
-          <tr>
-            <th>时间</th>
-            <th>租户</th>
-            <th>触发规则</th>
-            <th style="text-align: right">实际 / 阈值</th>
-            <th>处置</th>
-            <th>结果</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="e in events" :key="e.id">
-            <td class="mono">{{ e.at }}</td>
-            <td><span class="sname">{{ e.tenantName }}</span></td>
-            <td>{{ e.rule }}</td>
-            <td class="num">{{ e.threshold }}</td>
-            <td>{{ e.action }}</td>
-            <td>
-              <span
-                class="st"
-                :class="e.result === 'BLOCKED' ? 'bad' : e.result === 'WARNED' ? 'warn' : 'ok'"
-              >
-                <i></i>{{ e.result === 'BLOCKED' ? '已限流' : e.result === 'WARNED' ? '已告警' : '正常' }}
-              </span>
-            </td>
-          </tr>
-          <tr v-if="!events.length">
-            <td colspan="6"><div class="empty">近 24h 没有触发限流或配额告警</div></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+      <div class="field">
+        <label>备注</label>
+        <input v-model="tenantForm.note" class="inp" placeholder="可选" />
+      </div>
+      <template #footer>
+        <button type="button" class="btn" @click="tenantDialog = false">取消</button>
+        <button type="button" class="btn pri" :disabled="tenantSaving" @click="saveTenant">
+          {{ tenantSaving ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="groupDialog" title="调整分组限流" width="420px">
+      <div class="field">
+        <label>分组</label>
+        <input class="inp" :value="groupEditing?.name" disabled />
+      </div>
+      <div class="field" style="margin-top: 12px">
+        <label>分组级 rpm（同分组共享）</label>
+        <el-input-number v-model="groupRpmInput" :min="1" :max="10000000" style="width: 100%" />
+      </div>
+      <div class="note" style="margin-top: 10px">
+        当前生效 {{ groupEditing?.effectiveRpm ?? 0 }} rpm（Σ 密钥 rpm = {{ groupEditing?.keysRpm ?? 0 }}）。
+      </div>
+      <template #footer>
+        <button type="button" class="btn" @click="groupDialog = false">取消</button>
+        <button type="button" class="btn ghost" :disabled="groupSaving" @click="saveGroupLimit(null)">恢复默认</button>
+        <button type="button" class="btn pri" :disabled="groupSaving" @click="saveGroupLimit(groupRpmInput)">
+          {{ groupSaving ? '保存中…' : '保存并推送' }}
+        </button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="issueDialog" title="签发 API Key" width="480px">
+      <div class="field" style="margin-bottom: 12px">
+        <label>租户</label>
+        <el-select v-model="issueForm.tenantId" style="width: 100%">
+          <el-option v-for="t in tenants" :key="t.id" :label="t.name" :value="t.id" />
+        </el-select>
+      </div>
+      <div class="field" style="margin-bottom: 12px">
+        <label>名称</label>
+        <input v-model="issueForm.name" class="inp" placeholder="例如 fin-report-job" />
+      </div>
+      <div class="field" style="margin-bottom: 12px">
+        <label>每分钟额度（rpm）</label>
+        <el-input-number v-model="issueForm.rpm" :min="1" :max="10000000" style="width: 100%" />
+      </div>
+      <div class="field" style="margin-bottom: 12px">
+        <label>有效期（天）</label>
+        <el-input-number v-model="issueForm.expiresInDays" :min="1" :max="3650" style="width: 100%" />
+        <div class="note">留空表示永久有效</div>
+      </div>
+      <div class="field">
+        <label>授权分组</label>
+        <el-select v-model="issueForm.groups" multiple placeholder="选择可访问的分组" style="width: 100%">
+          <el-option v-for="g in groups" :key="g.name" :label="g.name" :value="g.name" />
+        </el-select>
+      </div>
+      <template #footer>
+        <button type="button" class="btn" @click="issueDialog = false">取消</button>
+        <button type="button" class="btn pri" :disabled="issueSaving" @click="submitIssue">
+          {{ issueSaving ? '生成中…' : '生成密钥' }}
+        </button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="keyDialog" title="调整密钥授权" width="480px">
+      <div class="kv"><span>密钥</span><b>{{ keyEditing?.prefix }}…</b></div>
+      <div class="kv"><span>租户</span><b>{{ keyEditing?.tenantName }}</b></div>
+      <div class="kv" style="border-bottom: 1px solid var(--border-default)"><span>rpm</span><b>{{ keyEditing?.rpm }}</b></div>
+      <div class="field" style="margin-top: 12px">
+        <label>授权分组（覆盖式，空 = 全部拒绝）</label>
+        <el-select v-model="keyGroups" multiple placeholder="选择可访问的分组" style="width: 100%">
+          <el-option v-for="g in groups" :key="g.name" :label="g.name" :value="g.name" />
+        </el-select>
+      </div>
+      <template #footer>
+        <button type="button" class="btn" @click="keyDialog = false">取消</button>
+        <button type="button" class="btn pri" :disabled="keySaving" @click="saveKeyGroups">
+          {{ keySaving ? '保存中…' : '保存并推送' }}
+        </button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="issuedVisible" title="API Key 已生成" width="560px" @closed="issued = null">
+      <div class="note">完整密钥只展示这一次，请立即交给调用方并妥善保存；服务端只保留指纹。</div>
+      <div class="code" style="margin: 12px 0; word-break: break-all">{{ issued?.plaintext }}</div>
+      <div class="kv"><span>名称</span><b>{{ issued?.name }}</b></div>
+      <div class="kv"><span>租户</span><b>{{ issued?.tenantName }}</b></div>
+      <div class="kv"><span>rpm</span><b>{{ issued?.rpm }}</b></div>
+      <div class="kv"><span>到期</span><b>{{ issued?.expiresAt ? fmtTime(issued.expiresAt) : '长期有效' }}</b></div>
+      <div class="kv">
+        <span>授权分组</span>
+        <b>{{ issued?.groups.join('、') || '--' }}</b>
+      </div>
+      <template #footer>
+        <button type="button" class="btn" @click="issuedVisible = false">我已保存</button>
+        <button type="button" class="btn pri" @click="copyPlaintext">复制密钥</button>
+      </template>
+    </el-dialog>
   </div>
 </template>

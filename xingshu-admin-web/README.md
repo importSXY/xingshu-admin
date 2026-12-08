@@ -63,7 +63,7 @@ flowchart TB
         SD["/service/:name<br/>服务详情"]
         TL["/tool<br/>工具列表"]
         TE["/service/:name/tool/:tool<br/>工具编辑器"]
-        YI["/yapi<br/>接口导入"]
+        YI["/apidoc<br/>接口导入"]
     end
 
     subgraph tool["工具"]
@@ -99,7 +99,7 @@ flowchart TB
 | `/tool` | 工具列表 | 登录 |
 | `/service/:name/tool/create` | 创建工具 | developer |
 | `/service/:name/tool/:tool` | 工具编辑器 | developer |
-| `/yapi` | 接口导入 | developer |
+| `/apidoc` | 接口导入 | developer |
 | `/debug` | 在线调试 | developer |
 | `/system/user` | 用户管理 | admin |
 | `/system/instance` | 网关实例 | admin |
@@ -143,7 +143,7 @@ flowchart TB
 
 ```
 src/
-├── api/          统一响应解包 + 按模块封装的接口（auth/debug/monitor/service/system/tool/yapi）
+├── api/          统一响应解包 + 按模块封装的接口（auth/apidoc/debug/monitor/service/system/tool）
 ├── components/   SchemaTableEditor / TemplateEditor / JsonPreview / DiffViewer /
 │                 StatusBadge / MetricCard / PageHeader / EmptyState /
 │                 MonacoEditor / ChangePasswordDialog
@@ -155,7 +155,7 @@ src/
 ├── styles/       tokens.css（设计 token）、element.scss（EP 变量映射）、global.scss
 ├── types/        全局类型定义
 ├── utils/        template-lint.ts（模版预检）、format / chart / monaco / auth
-└── views/        login / service / tool / yapi / debug / monitor / system
+└── views/        login / service / tool / apidoc / debug / monitor / system
 ```
 
 ---

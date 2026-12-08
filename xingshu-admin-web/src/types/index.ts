@@ -288,7 +288,7 @@ export interface TemplateValidateResult {
 /** 接口来源类型：YApi 控制台 / OpenAPI（Swagger、Knife4j、springdoc、Apifox 导出等） */
 export type ApiDocSourceType = 'YAPI' | 'OPENAPI'
 
-export interface YapiProject {
+export interface ApiDocSourceConfig {
   id: number
   name: string
   sourceType: ApiDocSourceType
@@ -310,7 +310,7 @@ export interface YapiProject {
 }
 
 /** 新增/编辑来源配置的提交体 */
-export interface ApiDocProjectPayload {
+export interface ApiDocSourcePayload {
   name: string
   sourceType: ApiDocSourceType
   /** YApi 站点或服务根地址 */
@@ -323,14 +323,14 @@ export interface ApiDocProjectPayload {
   credential?: string
 }
 
-export interface YapiCat {
+export interface ApiDocCat {
   id: number
   name: string
   count?: number
-  children?: YapiCat[]
+  children?: ApiDocCat[]
 }
 
-export interface YapiInterface {
+export interface ApiDocInterface {
   id: number
   title: string
   method: string
@@ -351,7 +351,8 @@ export interface CreateDraftResult {
 /** 草稿 */
 export interface ImportDraft {
   id: number
-  yapiProjectId: number
+  /** 接口文档来源 ID（api_doc_sources.id） */
+  sourceId: number
   targetMcpService?: string
   status: 'DRAFT' | 'PUBLISHED'
   createdBy?: string
@@ -364,10 +365,10 @@ export interface ImportDraft {
 }
 
 export interface DraftTool {
-  yapiInterfaceId?: number
-  yapiMethod?: string
-  yapiPath?: string
-  yapiTitle?: string
+  sourceInterfaceId?: number
+  sourceMethod?: string
+  sourcePath?: string
+  sourceTitle?: string
   name: string
   description?: string
   inputSchema?: JsonSchema
@@ -431,9 +432,9 @@ export interface InstanceMetrics {
   }>
 }
 
-/** 消费端（MCP 客户端）活跃度（monitor/consumers 返回，多实例按客户端名合并） */
+/** 消费端（MCP 客户端）活跃度（monitor/consumers 返回，多实例按调用方名合并） */
 export interface ConsumerView {
-  /** 展示名：X-MCP-Client 自报名 → User-Agent 产品名 → 来源地址 */
+  /** 展示名：鉴权通过时为密钥名（未命名密钥为展示前缀）；鉴权未启用时退回 X-MCP-Client / User-Agent 产品名 / 来源地址 */
   name: string
   /** MCP 端点请求数累计值（含 initialize / tools/list 等，不等于工具调用数；跨网关重启不清零） */
   requests: number
@@ -506,7 +507,10 @@ export interface MonitorOverview {
   successRate: number
   avgLatencyMs: number
   maxLatencyMs: number
+  /** 近 1h 调用量：取调用明细（gateway_call_logs），与「调用日志」页 stats 同源同窗口 */
   hourCallCount: number
+  /** 近 1h 失败（被拦截）次数：与 hourCallCount 同源，失败率用它才不会跨口径 */
+  hourFailCount: number
   /** calls = 桶内原始调用次数（qps 是 round2(calls/300)，低流量会被抹成 0，判空态要用 calls） */
   qpsSeries: Array<{ time: string; qps: number; successRate: number; calls?: number }>
   topTools: Array<{
@@ -570,7 +574,7 @@ export interface AuditLog {
   action: string
   targetType: string
   targetId: string
-  /** 后端按 targetType+targetId 解析的显示名（用户/实例/YApi 项目/草稿），未解析到时缺省 */
+  /** 后端按 targetType+targetId 解析的显示名（用户/实例/接口来源/草稿），未解析到时缺省 */
   targetName?: string
   /** JSON 字符串，展示前 JSON.parse */
   detail?: string
@@ -599,57 +603,87 @@ export interface FieldDiff {
   after?: string
 }
 
-/** 单次 MCP 调用（列表行） */
+/** 拒绝原因（PRD §8.2）：无 KEY / 指纹不匹配 / 过期 / 吊销 / 租户停用 / 无分组权限 / 超限 */
+export type RejectReason =
+  | ''
+  | 'NO_KEY'
+  | 'INVALID_KEY'
+  | 'EXPIRED'
+  | 'REVOKED'
+  | 'TENANT_DISABLED'
+  | 'NO_GROUP_PERM'
+  | 'RATE_LIMIT_KEY'
+  | 'RATE_LIMIT_GROUP'
+  | 'AUTHZ_NOT_READY'
+
+/** 单次 MCP 调用（列表行，对应后端 CallLogView） */
 export interface CallRecord {
+  id: number
   requestId: string
   calledAt: string
-  /** JSON-RPC 方法，目前只有 tools/call */
+  /** 上报实例（host:port） */
+  instanceId: string
+  /** JSON-RPC 方法（tools/call 等） */
   method: string
   toolName: string
   service: string
   serverGroup: string
-  instanceName: string
+  tenantId?: number | null
+  tenantName?: string | null
+  apiKeyId?: number | null
+  /** 展示前缀（明文不可回显） */
+  keyPrefix: string
   clientName: string
-  apiKeyPrefix?: string
-  /** 业务结果码：200 / 200000 / 401 / 429 / 500 等 */
+  remoteAddr: string
+  userAgent: string
+  /** HTTP 状态码：200 / 401 / 403 / 429 / 500 */
   resultCode: string
-  isError: boolean
+  error: boolean
+  /** 被拦截时的原因，正常调用为空串 */
+  rejectReason: RejectReason | string
   latencyMs: number
   responseBytes: number
 }
 
-/** 网关链路节点（edge → auth → gateway → service） */
-export interface CallTraceNode {
+/** 调用链路节点（edge → auth → gateway → service） */
+export interface CallChainNode {
   name: string
   detail: string
   costMs: number
   failed?: boolean
 }
 
-/** 单次调用详情：请求/响应原文 + 链路 */
-export interface CallDetail extends CallRecord {
-  trace: CallTraceNode[]
-  request: Record<string, unknown>
-  response: Record<string, unknown>
-  errorMessage?: string
+/** 单次调用详情：明细 + 链路（网关不落报文） */
+export interface CallDetail {
+  log: CallRecord
+  chain: CallChainNode[]
 }
 
-/** 慢调用排行（P95 维度） */
+/** 慢调用排行（平均 / 最大耗时 + 调用数） */
 export interface SlowCall {
   toolName: string
-  service: string
-  p95Ms: number
-  maxMs: number
+  serverGroup: string
   calls: number
+  avgMs: number
+  maxMs: number
+}
+
+/** 指标卡：窗口内总量 / 被拦截 / 429 */
+export interface CallStats {
+  total: number
+  blocked: number
+  throttled: number
 }
 
 export interface CallQuery {
+  tenantId?: number
   serverGroup?: string
   toolName?: string
-  result?: 'all' | 'success' | 'error'
-  instanceName?: string
-  clientName?: string
+  keyPrefix?: string
   requestId?: string
+  clientName?: string
+  /** all | success | error | 429 */
+  result?: string
   from?: string
   to?: string
   pageNo?: number
@@ -658,61 +692,86 @@ export interface CallQuery {
 
 /* ===================== 租户 / 密钥 / 限流 ===================== */
 
+export type TenantStatus = 'ENABLED' | 'DISABLED'
+
 export interface Tenant {
   id: number
   name: string
-  /** 绑定的虚拟 MCP Server 分组，隔离边界 */
-  serverGroup: string
-  members: number
+  status: TenantStatus
+  note?: string | null
+  /** 该租户下未吊销的密钥数 */
   keyCount: number
-  monthlyCalls: number
-  /** 月度调用配额 */
-  quota: number
-  /** 每分钟请求上限 */
-  rpm: number
-  status: 'ACTIVE' | 'WARNING' | 'DISABLED'
+  createdAt: string
+}
+
+export interface TenantPayload {
+  name: string
   note?: string
 }
 
-export type KeyScope = 'tools:call' | 'tools:list' | 'read:only' | 'debug' | 'admin'
+export interface TenantStatusPayload {
+  status: TenantStatus
+}
+
+/** 分组目录：服务清单 + 密钥授权聚合 */
+export interface GroupInfo {
+  name: string
+  endpoint?: string
+  serviceCount: number
+  /** 已授权（未吊销）的密钥数 */
+  activeKeys: number
+  /** Σ 已授权密钥 rpm */
+  keysRpm: number
+  /** 生效总阀：覆盖值优先，否则 Σ 密钥 rpm */
+  effectiveRpm: number
+  /** 是否被显式覆盖 */
+  overridden: boolean
+}
+
+/** 密钥状态：ACTIVE 可正常使用；ROTATING 处于 24h 轮换宽限期 */
+export type ApiKeyStatus = 'ACTIVE' | 'ROTATING' | 'REVOKED' | 'EXPIRED'
 
 export interface ApiKeyItem {
   id: number
-  name: string
+  tenantId: number
   tenantName: string
-  serverGroup: string
-  /** 展示前缀（余额不可回显） */
+  name: string
+  /** 展示前缀（明文不可回显） */
   prefix: string
-  scopes: KeyScope[]
-  lastUsedAt?: string
-  expiresAt?: string
-  status: 'ACTIVE' | 'DISABLED' | 'EXPIRED'
+  rpm: number
+  expiresAt?: string | null
+  status: ApiKeyStatus
+  lastUsedAt?: string | null
+  note?: string | null
+  createdAt: string
+  groups: string[]
 }
 
-/** 签发结果：明文只在此刻返回一次 */
+/** 签发/轮换结果：明文只在此刻返回一次 */
 export interface IssuedKey {
   id: number
+  tenantId: number
+  tenantName: string
   name: string
   plaintext: string
   prefix: string
-  expiresAt: string
+  rpm: number
+  expiresAt?: string | null
+  groups: string[]
 }
 
 export interface IssueKeyPayload {
   name: string
   tenantId: number
-  scopes: KeyScope[]
-  expiresInDays: number
+  groups: string[]
+  /** 默认 600 */
+  rpm?: number
+  /** null 表示永久有效 */
+  expiresInDays?: number | null
+  note?: string
 }
 
-export interface QuotaEvent {
-  id: number
-  at: string
-  tenantName: string
-  /** 触发规则：突发 rps / 单 Key rps / 月度用量 / 日配额巡检 */
-  rule: string
-  /** 实际值 / 阈值 */
-  threshold: string
-  action: string
-  result: 'BLOCKED' | 'WARNED' | 'OK'
+/** 覆盖式授权：空数组表示全拒（临时冻结） */
+export interface KeyGroupsPayload {
+  groups: string[]
 }

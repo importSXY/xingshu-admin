@@ -9,6 +9,9 @@ import com.xingshu.mcp.admin.monitor.entity.GatewayConsumerStat;
 import com.xingshu.mcp.admin.monitor.model.MetricsRow;
 import com.xingshu.mcp.admin.system.entity.GatewayInstance;
 import com.xingshu.mcp.admin.system.service.GatewayInstanceService;
+import com.xingshu.mcp.admin.tenant.dto.CallBucketRow;
+import com.xingshu.mcp.admin.tenant.dto.CallStatsRow;
+import com.xingshu.mcp.admin.tenant.mapper.GatewayCallLogMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,7 +32,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 监控聚合查询：内存快照 → 概览/服务维度/实例维度视图。
@@ -54,6 +57,10 @@ public class MonitorService {
     private final GatewayInstanceService instanceService;
     private final InstanceSnapshotHolder holder;
     private final ConsumerStatService consumerStatService;
+    /** 调用明细：仪表盘的调用量与曲线以落库明细为准，与「调用日志」页同源。 */
+    private final GatewayCallLogMapper callLogMapper;
+    /** 调用明细统计失败告警节流（表未建时不希望每 10s 刷一条 WARN）。 */
+    private final AtomicLong lastCallLogWarnAt = new AtomicLong(0);
 
     /**
      * 集群概览（监控大盘顶部指标 + 图表 + 排行）。
@@ -108,7 +115,15 @@ public class MonitorService {
         result.put("successRate", successRate);
         result.put("avgLatencyMs", avgLatency);
         result.put("maxLatencyMs", maxLatency);
-        result.put("hourCallCount", hourCallCount(instances));
+        /*
+         * 1h 调用量/失败数取「调用明细」口径：与调用日志页的 stats(1) 是同一张表、同一个窗口，
+         * 两页数字从此一致，且网关/管理端重启都不会丢历史。
+         * 明细为空（call-log 上报未开启或窗口内确实没有调用）时回退到内存快照差分，避免仪表盘整块空掉。
+         */
+        CallStatsRow hour = hourStats();
+        long hourCalls = hour == null || hour.getTotal() == null ? 0 : hour.getTotal();
+        result.put("hourCallCount", hourCalls > 0 ? hourCalls : hourCallCount(instances));
+        result.put("hourFailCount", hour == null || hour.getBlocked() == null ? 0 : hour.getBlocked());
         result.put("qpsSeries", qpsSeries(instances, null));
         result.put("services", serviceRows(toolAggs));
         result.put("topTools", topTools(toolAggs));
@@ -420,7 +435,27 @@ public class MonitorService {
         }
     }
 
-    /** 最近 1h 调用量：各实例首末快照差分求和。 */
+    /**
+     * 近 1h 调用明细统计（总量 / 被拦截 / 429）。
+     *
+     * <p>与「调用日志」页 {@code stats(1)} 走同一 SQL、同一时间窗口（{@code called_at >= now-1h}），
+     * 因此两个页面的数字天然一致。查询失败（例如未执行建表脚本）返回 {@code null}，由调用方回退。</p>
+     */
+    private CallStatsRow hourStats() {
+        try {
+            return this.callLogMapper.selectStats(LocalDateTime.now().minusHours(1));
+        }
+        catch (Exception e) {
+            warnCallLogUnavailable(e);
+            return null;
+        }
+    }
+
+    /**
+     * 兜底口径：各实例首末快照差分求和（仅当调用明细不可用时使用）。
+     *
+     * <p>快照在内存里，管理端或网关一重启就丢历史，因此只能作为 call-log 未开启时的降级方案。</p>
+     */
     private long hourCallCount(List<GatewayInstance> instances) {
         long sum = 0;
         for (GatewayInstance instance : instances) {
@@ -435,38 +470,79 @@ public class MonitorService {
 
     /**
      * 5 分钟粒度调用次数 / QPS / 成功率序列（12 桶，升序）；serviceName 非 null 时仅统计该服务。
+     *
+     * <p>数据优先取调用明细（与「调用日志」页同源）：重启不丢、口径含被拦截请求；
+     * 明细为空时才回退到相邻 10s 快照差分。</p>
+     *
      * <p>calls 是本桶的原始调用次数：qps = calls / 300 并四舍五入到两位小数，
-     * 低流量下（1 次调用 = 0.0033）会被抹成 0，前端据此判断"有没有流量"会误判。
+     * 低流量下（1 次调用 = 0.0033）会被抹成 0，前端据此判断"有没有流量"会误判。</p>
      */
     private List<Map<String, Object>> qpsSeries(List<GatewayInstance> instances, String serviceName) {
         long now = System.currentTimeMillis();
         long alignedEnd = (now / BUCKET_MS) * BUCKET_MS;
-        Map<Long, long[]> buckets = new TreeMap<>(); // bucketStart → [calls, success]
-        for (int i = BUCKET_COUNT - 1; i >= 0; i--) {
-            buckets.put(alignedEnd - i * BUCKET_MS, new long[2]);
+        long firstBucket = alignedEnd - (BUCKET_COUNT - 1) * BUCKET_MS;
+        // 用 HH:mm 作键并按时间升序预置，跨午夜时也不会被字符串排序打乱
+        Map<String, long[]> buckets = new LinkedHashMap<>(); // HH:mm → [calls, success]
+        for (int i = 0; i < BUCKET_COUNT; i++) {
+            buckets.put(HH_MM.format(Instant.ofEpochMilli(firstBucket + i * BUCKET_MS)), new long[2]);
         }
-        for (GatewayInstance instance : instances) {
-            List<TimestampedMetrics> samples = holder.recentSamples(instance.getId());
-            for (int i = 1; i < samples.size(); i++) {
-                long bucketStart = (samples.get(i).at().toEpochMilli() / BUCKET_MS) * BUCKET_MS;
-                long[] bucket = buckets.get(bucketStart);
+        LocalDateTime windowStart = LocalDateTime.ofInstant(Instant.ofEpochMilli(firstBucket), ZoneId.systemDefault());
+        LocalDateTime windowEnd = windowStart.plusMinutes(BUCKET_COUNT * 5L);
+        List<CallBucketRow> rows = selectBuckets(windowStart, windowEnd, serviceName);
+        if (!rows.isEmpty()) {
+            for (CallBucketRow row : rows) {
+                long[] bucket = buckets.get(row.getBucket());
                 if (bucket == null) {
                     continue;
                 }
-                bucket[0] += delta(samples.get(i - 1).metrics(), samples.get(i).metrics(), false, serviceName);
-                bucket[1] += delta(samples.get(i - 1).metrics(), samples.get(i).metrics(), true, serviceName);
+                long calls = row.getCalls() == null ? 0 : row.getCalls();
+                long fails = row.getFails() == null ? 0 : row.getFails();
+                bucket[0] += calls;
+                bucket[1] += Math.max(0L, calls - fails);
+            }
+        }
+        else {
+            for (GatewayInstance instance : instances) {
+                List<TimestampedMetrics> samples = holder.recentSamples(instance.getId());
+                for (int i = 1; i < samples.size(); i++) {
+                    long[] bucket = buckets.get(HH_MM.format(samples.get(i).at()));
+                    if (bucket == null) {
+                        continue;
+                    }
+                    bucket[0] += delta(samples.get(i - 1).metrics(), samples.get(i).metrics(), false, serviceName);
+                    bucket[1] += delta(samples.get(i - 1).metrics(), samples.get(i).metrics(), true, serviceName);
+                }
             }
         }
         List<Map<String, Object>> series = new ArrayList<>();
-        buckets.forEach((start, v) -> {
+        buckets.forEach((time, v) -> {
             Map<String, Object> point = new LinkedHashMap<>();
-            point.put("time", HH_MM.format(Instant.ofEpochMilli(start)));
+            point.put("time", time);
             point.put("calls", v[0]);
             point.put("qps", round2(v[0] / (BUCKET_MS / 1000.0)));
             point.put("successRate", v[0] == 0 ? 100.0 : round2(v[1] * 100.0 / v[0]));
             series.add(point);
         });
         return series;
+    }
+
+    /** 明细查询失败时的降级：返回空列表，由调用方回退到快照差分。 */
+    private List<CallBucketRow> selectBuckets(LocalDateTime from, LocalDateTime to, String serviceName) {
+        try {
+            return this.callLogMapper.selectBuckets(from, to, serviceName);
+        }
+        catch (Exception e) {
+            warnCallLogUnavailable(e);
+            return List.of();
+        }
+    }
+
+    private void warnCallLogUnavailable(Exception e) {
+        long now = System.currentTimeMillis();
+        if (now - this.lastCallLogWarnAt.getAndSet(now) > 300_000L) {
+            log.warn("调用明细统计失败（确认已执行建表脚本 sql/upgrade-*.sql 创建 gateway_call_logs），"
+                    + "仪表盘已回退到内存快照口径: {}", e.getMessage());
+        }
     }
 
     /** 服务实时明细：toolAggs 按 service 二次聚合（大盘「服务实时明细」表）。 */

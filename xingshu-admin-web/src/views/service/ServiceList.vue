@@ -144,11 +144,18 @@ const selected = ref<ServiceListItem | null>(null)
 const conn = ref<ServiceConnection | null>(null)
 const connError = ref('')
 const connLoading = ref(false)
+/** 选中的网关实例：同分组多实例是同一个虚拟 Server，任选其一即可 */
+const candidateIndex = ref(0)
+const selectedCandidate = computed(() => {
+  const list = conn.value?.candidates ?? []
+  return list[candidateIndex.value] ?? list[0] ?? null
+})
 
 async function selectSvc(row: ServiceListItem) {
   selected.value = row
   conn.value = null
   connError.value = ''
+  candidateIndex.value = 0
   if (row.status !== 'online') {
     connError.value = '服务尚未上线，网关暂无接入端点'
     return
@@ -164,13 +171,14 @@ async function selectSvc(row: ServiceListItem) {
 }
 
 const configText = computed(() => {
-  if (!conn.value) return ''
+  const target = selectedCandidate.value
+  if (!conn.value || !target) return ''
   return JSON.stringify(
     {
       mcpServers: {
         [`xingshu-${conn.value.group || 'default'}`]: {
-          url: conn.value.endpoint,
-          headers: { Authorization: 'Bearer <your-token>' }
+          url: target.url,
+          headers: { Authorization: 'Bearer <your-api-key>' }
         }
       }
     },
@@ -322,7 +330,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '刷新' }}</button>
-        <button v-perm="'developer'" class="btn" type="button" @click="router.push('/yapi')">导入 OpenAPI</button>
+        <button v-perm="'developer'" class="btn" type="button" @click="router.push('/apidoc')">导入接口文档</button>
         <button v-perm="'developer'" class="btn pri" type="button" @click="router.push('/service/create')">
           新建服务
         </button>
@@ -409,14 +417,46 @@ onBeforeUnmount(() => {
         <div class="pad" style="padding-top: 10px">
           <div v-if="connLoading" class="empty">正在读取接入信息…</div>
           <div v-else-if="connError" class="empty">{{ connError }}</div>
-          <div v-else-if="conn" class="code wrap">
-            <span class="c">// {{ conn.transport }} · {{ conn.toolPrefix }}* · {{ conn.tools.length }} 个工具</span>
-            <pre class="raw">{{ configText }}</pre>
-          </div>
+          <template v-else-if="conn">
+            <div v-if="!selectedCandidate" class="empty">
+              未登记启用的网关实例，客户端无可用地址；请先在「网关实例」页登记实例地址
+            </div>
+            <template v-else>
+              <div class="kv" style="padding-left: 0; padding-right: 0">
+                <span>接入地址</span><b style="word-break: break-all">{{ selectedCandidate.url }}</b>
+              </div>
+              <div
+                v-if="conn.candidates.length > 1"
+                style="display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0"
+              >
+                <button
+                  v-for="(c, i) in conn.candidates"
+                  :key="c.instanceId"
+                  class="btn sm"
+                  :class="{ pri: i === candidateIndex }"
+                  type="button"
+                  :title="c.url"
+                  @click="candidateIndex = i"
+                >
+                  {{ c.name }}<template v-if="c.envTag"> · {{ c.envTag }}</template>
+                </button>
+              </div>
+              <div class="code wrap" style="margin-top: 10px">
+                <span class="c">// {{ conn.transport }} · {{ conn.toolPrefix }}* · {{ conn.tools.length }} 个工具</span>
+                <pre class="raw">{{ configText }}</pre>
+              </div>
+              <div class="note" style="margin: 10px 0 0">
+                url = 网关实例登记地址 + 分组端点；同分组多实例任选其一，生产环境建议前置负载均衡。
+              </div>
+              <div class="note" style="margin: 6px 0 0">
+                Authorization 填「租户与密钥」签发的 API Key（前缀 xs_live_），与登录 JWT 不同；网关未开鉴权时可不填。
+              </div>
+              <div class="note" style="margin: 6px 0 0">
+                端点按分组聚合：{{ conn.hint || '同一分组内的工具共享一个 /mcp 端点，工具名带服务前缀避免冲突。' }}
+              </div>
+            </template>
+          </template>
           <div v-else class="empty">选择左侧服务查看接入配置</div>
-          <div v-if="conn" class="note" style="margin: 10px 0 0">
-            端点按分组聚合：{{ conn.hint || '同一分组内的工具共享一个 /mcp 端点，工具名带服务前缀避免冲突。' }}
-          </div>
         </div>
       </div>
     </div>

@@ -54,7 +54,7 @@ flowchart TB
     subgraph api["Web 层"]
         C1["AuthController"]
         C2["McpServiceController / ToolController"]
-        C3["YapiController"]
+        C3["ApiDocController"]
         C4["DebugController"]
         C5["MonitorController"]
         C6["User / Audit / Instance / Capability"]
@@ -63,7 +63,7 @@ flowchart TB
     subgraph core["业务层"]
         S1["AuthService<br/>+ AuthProvider 路由"]
         S2["McpServiceService<br/>+ TemplateValidator"]
-        S3["YapiImportService<br/>+ YapiBrowseService"]
+        S3["ApiDocImportService<br/>+ ApiDocBrowseService"]
         S4["DebugService<br/>+ McpClientManager"]
         S5["MonitorService<br/>+ MetricsPoller"]
     end
@@ -102,7 +102,7 @@ src/main/java/com/xingshu/mcp/admin/
 ├── spi/          外部依赖扩展点：McpRegistry / ServiceListStore / ApiDocSource
 ├── audit/        @Audited 注解 + AOP 切面 + 审计查询服务
 ├── nacos/        Nacos 3 控制台 API 封装（McpRegistry 实现）、服务清单发布（ServiceListStore 实现）
-├── yapi/         接口导入管线：来源配置、映射转换、草稿导入/发布
+├── apidoc/       接口导入管线：来源配置、映射转换、草稿导入/发布
 ├── service/      MCP 服务/工具管理、模版子集校验
 ├── debug/        在线调试代理（MCP 长连）
 ├── monitor/      网关实例指标聚合（10s 轮询 + 环形快照）
@@ -182,11 +182,11 @@ flowchart LR
 |---|---|---|---|
 | MCP 注册中心 | `spi/McpRegistry` | `nacos/NacosMcpAdminClient` | `NACOS_SERVER_ADDR` |
 | 网关服务清单 | `spi/ServiceListStore` | `nacos/ServiceListPublisher` | `NACOS_SERVER_ADDR` + `service-list.*` |
-| API 文档源 | `spi/ApiDocSource` | `yapi/YapiClient`、`yapi/OpenApiDocClient` | 界面配置 |
+| API 文档源 | `spi/ApiDocSource` | `apidoc/YapiClient`、`apidoc/OpenApiDocClient` | 界面配置 |
 
 ```mermaid
 flowchart TB
-    BIZ["McpServiceService<br/>YapiImportService<br/>YapiBrowseService"] --> I["spi 接口"]
+    BIZ["McpServiceService<br/>ApiDocImportService<br/>ApiDocBrowseService"] --> I["spi 接口"]
     I --> N["Nacos 实现"]
     I --> Y["YApi 实现"]
     I --> O["OpenAPI 实现"]
@@ -312,7 +312,7 @@ mysql -u root -p < ../sql/schema.sql   # 建库 + 8 张表（utf8mb4）
 mysql -u root -p < ../sql/data.sql     # 初始化角色 admin/developer/viewer
 ```
 
-8 张表：`users`、`roles`、`user_roles`、`gateway_instances`、`audit_logs`、`service_bindings`、`yapi_projects`、`import_drafts`。
+15 张表：`users`、`roles`、`user_roles`、`audit_logs`、`api_doc_sources`、`gateway_instances`、`service_bindings`、`import_drafts`、`gateway_consumer_stats`、`gateway_consumer_daily`、`gateway_tenants`、`gateway_api_keys`、`gateway_api_key_groups`、`gateway_group_limits`、`gateway_call_logs`。
 
 详细字段与关系见 [管理平台 README 的数据模型](../README.md#数据模型)。
 
@@ -357,7 +357,7 @@ GET http://localhost:8081/api/v1/health
 |---|---|
 | `1001~1008` | 认证 / 权限（未登录、无权限、账号禁用、密码错误、模式不支持、原密码错误等） |
 | `2000~2020` | Nacos 交互（鉴权、未找到、超时、清单发布失败、注册中心未配置） |
-| `3000~3010` | YApi（交互失败、token 失效、项目未配置、文档源未配置） |
+| `3000~3010` | 接口文档来源（交互失败、凭证失效、来源未配置、文档源未配置） |
 | `4000~4003` | 校验（参数、模版、工具名、草稿状态） |
 | `5000~5010` | 网关实例（不存在、不可达、调试会话失败） |
 | `9999` | 系统兜底 |
@@ -375,8 +375,8 @@ GET http://localhost:8081/api/v1/health
 | 发布 | `POST /api/v1/mcp-services/{name}/publish`、`/online`、`/offline` | developer+ |
 | 工具 | `GET /api/v1/mcp-services/{name}/tools`、`POST/PUT/DELETE .../tools/{tool}`、`POST .../toggle` | 读:登录 / 写:developer+ |
 | 模版校验 | `POST /api/v1/templates/validate` | developer+ |
-| 接口导入 | `GET/POST/PUT/DELETE /api/v1/yapi/projects`、`POST /api/v1/yapi/projects/test`、`GET /api/v1/yapi/source-types` | 读:登录 / 写:admin 或创建人 |
-| 接口导入 | `GET /api/v1/yapi/cats`、`/interfaces`、`/import`、`/drafts` 系列 | developer+ |
+| 接口导入 | `GET/POST/PUT/DELETE /api/v1/api-docs/sources`、`POST /api/v1/api-docs/sources/test`、`GET /api/v1/api-docs/source-types` | 读:登录 / 写:admin 或创建人 |
+| 接口导入 | `GET /api/v1/api-docs/sources/{id}/cats`、`/interfaces`、`/import/drafts` 系列 | developer+ |
 | 调试 | `GET /api/v1/debug/{instanceId}/tools`、`POST /api/v1/debug/{instanceId}/call` | developer+ |
 | 监控 | `GET /api/v1/monitor/overview`、`/services/{name}`、`/instances` | 登录 |
 | 用户 | `GET /api/v1/users`、`POST /api/v1/users`、`POST /api/v1/users/{id}/password`、`PUT /api/v1/users/{id}/roles` | admin |

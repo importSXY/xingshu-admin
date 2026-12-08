@@ -22,7 +22,7 @@ public class GatewayConsumerStat {
 
     private Long instanceId;
 
-    /** 客户端标识：X-MCP-Client → User-Agent 产品名+IP → IP */
+    /** 调用方标识：密钥名优先（未命名密钥为展示前缀）；鉴权未启用时退回 X-MCP-Client → User-Agent 产品名+IP → IP */
     private String consumerName;
 
     /** 历史累计请求数（MCP 端点请求，不等于工具调用数） */

@@ -51,6 +51,8 @@ public class SecurityConfig {
                     .requestMatchers("/api/v1/health",
                             "/api/v1/auth/config",
                             "/api/v1/auth/login").permitAll()
+                    // 网关内部上报：由 InternalTokenFilter 用共享令牌校验，不走 JWT
+                    .requestMatchers("/internal/**").permitAll()
                     .anyRequest().authenticated());
         }
 

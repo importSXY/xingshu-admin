@@ -243,23 +243,32 @@ function goEdit() {
 /* ================= 客户端接入 ================= */
 const connection = ref<ServiceConnection | null>(null)
 const connectionFailed = ref(false)
+/** 选中的网关实例下标：同分组多实例是同一个虚拟 Server，任选其一即可 */
+const candidateIndex = ref(0)
+
+const selectedCandidate = computed(() => {
+  const list = connection.value?.candidates ?? []
+  return list[candidateIndex.value] ?? list[0] ?? null
+})
 
 async function loadConnection() {
   try {
     connection.value = await serviceApi.connection(name.value, { silent: true })
+    candidateIndex.value = 0
   } catch {
     connection.value = null
     connectionFailed.value = true
   }
 }
 
+/** 复制出去的是完整地址：网关实例登记的 baseUrl + 分组端点，不能只给相对路径 */
 const clientConfig = computed(() =>
   JSON.stringify(
     {
       mcpServers: {
         [`xingshu-${connection.value?.group ?? 'default'}`]: {
-          url: connection.value?.endpoint ?? '',
-          headers: { Authorization: 'Bearer <your-token>' }
+          url: selectedCandidate.value?.url ?? '',
+          headers: { Authorization: 'Bearer <your-api-key>' }
         }
       }
     },
@@ -395,14 +404,14 @@ async function copyText(text: string, label: string) {
         <div class="card">
           <div class="ch">
             <h2>客户端接入</h2>
-            <span class="hint">{{ connection?.group || 'default' }} 分组</span>
+            <span class="hint">{{ connection?.group || 'default' }} 分组 · 同分组服务共用一份配置</span>
             <div class="r">
-              <button class="btn sm" type="button" :disabled="!connection" @click="copyText(clientConfig, '配置')">
+              <button class="btn sm" type="button" :disabled="!selectedCandidate" @click="copyText(clientConfig, '配置')">
                 复制配置
               </button>
             </div>
-          </div>
-          <div class="pad" style="padding-top: 10px">
+            </div>
+            <div class="pad" style="padding-top: 10px">
             <div v-if="connectionFailed" class="empty">读取接入信息失败（网关实例可能离线）</div>
             <template v-else-if="connection">
               <div class="st" :class="connection.online ? 'ok' : 'dim'" style="margin-bottom: 8px">
@@ -417,14 +426,44 @@ async function copyText(text: string, label: string) {
               <div class="kv" style="padding-left: 0; padding-right: 0">
                 <span>传输协议</span><b>{{ connection.transport }}</b>
               </div>
-              <div class="code wrap" style="margin-top: 10px; max-height: 190px">
-                <pre>{{ clientConfig }}</pre>
+              <div class="kv" style="padding-left: 0; padding-right: 0">
+                <span>接入地址</span><b style="word-break: break-all">{{ selectedCandidate?.url || '暂无' }}</b>
               </div>
+              <div
+                v-if="connection.candidates.length > 1"
+                style="display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0"
+              >
+                <button
+                  v-for="(c, i) in connection.candidates"
+                  :key="c.instanceId"
+                  class="btn sm"
+                  :class="{ pri: i === candidateIndex }"
+                  type="button"
+                  :title="c.url"
+                  @click="candidateIndex = i"
+                >
+                  {{ c.name }}<template v-if="c.envTag"> · {{ c.envTag }}</template>
+                </button>
+              </div>
+              <div v-if="!selectedCandidate" class="empty" style="padding: 12px 0">
+                未登记启用的网关实例，客户端无可用地址；请先在「网关实例」页登记实例地址
+              </div>
+              <template v-else>
+                <div class="code wrap" style="margin-top: 10px; max-height: 190px">
+                  <pre>{{ clientConfig }}</pre>
+                </div>
+                <div class="note" style="margin: 10px 0 0">
+                  url = 网关实例登记地址 + 分组端点。同分组多实例是同一个虚拟 MCP Server，任选其一即可；生产环境建议前置负载均衡。
+                </div>
+                <div class="note" style="margin: 6px 0 0">
+                  Authorization 填「系统管理 → 租户与密钥」签发的 API Key（前缀 xs_live_），与登录 JWT 不同；网关未开启鉴权时可不填。
+                </div>
+              </template>
               <div class="note" style="margin: 10px 0 0">{{ connection.hint }}</div>
             </template>
             <div v-else class="empty">正在读取接入信息…</div>
-          </div>
-        </div>
+            </div>
+            </div>
       </div>
 
       <!-- 工具清单 -->
@@ -468,7 +507,7 @@ async function copyText(text: string, label: string) {
               <td class="mono dim wrap-mono">{{ name }}_tools_{{ row.name }}</td>
             </tr>
             <tr v-if="!tools.length">
-              <td colspan="6"><div class="empty">还没有工具 · 从 YApi 批量导入，或手动创建第一个</div></td>
+              <td colspan="6"><div class="empty">还没有工具 · 从接口来源批量导入，或手动创建第一个</div></td>
             </tr>
           </tbody>
         </table>

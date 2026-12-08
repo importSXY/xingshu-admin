@@ -150,7 +150,7 @@ async function onDelete(row: ToolRow) {
           <option value="disabled">已停用</option>
         </select>
         <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '刷新' }}</button>
-        <button v-perm="'developer'" class="btn" type="button" @click="router.push('/yapi')">从 YApi 导入</button>
+        <button v-perm="'developer'" class="btn" type="button" @click="router.push('/apidoc')">从接口来源导入</button>
         <select v-model="createTarget" class="inp" style="width: 150px" @change="onCreateIn(createTarget)">
           <option value="">新建工具到服务…</option>
           <option v-for="s in services" :key="s.name" :value="s.name">{{ s.name }}</option>
@@ -227,10 +227,10 @@ async function onDelete(row: ToolRow) {
           <tr v-else-if="!paged.length">
             <td colspan="6">
               <div class="empty">
-                {{ rows.length ? '没有匹配的工具' : '还没有工具 · 从 YApi 批量导入，或进入服务详情手动创建' }}
+                {{ rows.length ? '没有匹配的工具' : '还没有工具 · 从接口来源批量导入，或进入服务详情手动创建' }}
                 <div v-if="!rows.length" style="margin-top: 10px">
-                  <button v-perm="'developer'" class="btn pri" type="button" @click="router.push('/yapi')">
-                    从 YApi 导入
+                  <button v-perm="'developer'" class="btn pri" type="button" @click="router.push('/apidoc')">
+                    从接口来源导入
                   </button>
                 </div>
               </div>

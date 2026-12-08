@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 空态三段式（§4.8）：1.5px 线性图标 + 场景化一句话 + 主操作
- * 用法：<EmptyState title="还没有工具" desc="从 YApi 批量导入，或手动创建第一个。"><el-button>…</el-button></EmptyState>
+ * 用法：<EmptyState title="还没有工具" desc="从接口来源批量导入，或手动创建第一个。"><el-button>…</el-button></EmptyState>
  */
 withDefaults(
   defineProps<{

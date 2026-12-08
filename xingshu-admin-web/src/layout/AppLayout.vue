@@ -66,7 +66,7 @@ const sections: NavSection[] = [
     items: [
       { path: '/service', title: '服务管理', icon: Box },
       { path: '/tool', title: '工具', icon: Collection },
-      { path: '/yapi', title: '接口导入', icon: Upload, roles: ['developer'] }
+      { path: '/apidoc', title: '接口导入', icon: Upload, roles: ['developer'] }
     ]
   },
   {
@@ -107,7 +107,7 @@ const activePath = computed(() => {
   const p = route.path
   if (p.startsWith('/monitor')) return '/monitor'
   if (p.startsWith('/calls')) return '/calls'
-  if (p.startsWith('/yapi')) return '/yapi'
+  if (p.startsWith('/apidoc')) return '/apidoc'
   if (p.startsWith('/tool') || p.includes('/tool/')) return '/tool'
   if (p.startsWith('/service')) return '/service'
   if (p.startsWith('/debug')) return '/debug'

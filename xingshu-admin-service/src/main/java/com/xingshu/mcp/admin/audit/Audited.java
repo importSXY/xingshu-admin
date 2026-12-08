@@ -16,7 +16,7 @@ public @interface Audited {
     /** 动作，如 service.create / tool.update / draft.publish */
     String action();
 
-    /** 目标类型：service/tool/draft/user/instance/yapi-project 等 */
+    /** 目标类型：service/tool/draft/user/instance/api-doc-source 等 */
     String targetType();
 
     /** 目标标识 SpEL（基于方法参数求值），如 "#name" 或 "#id + ':' + #toolName" */

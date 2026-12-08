@@ -24,7 +24,7 @@ public class AuditLog {
     /** 动作，如 service.create / tool.update / draft.publish */
     private String action;
 
-    /** 目标类型：service/tool/draft/user/instance/yapi-project */
+    /** 目标类型：service/tool/draft/user/instance/api-doc-source */
     private String targetType;
 
     /** 目标标识（服务名/工具名/版本等） */

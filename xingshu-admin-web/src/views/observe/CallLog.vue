@@ -1,53 +1,47 @@
 <script setup lang="ts">
 /**
- * 调用日志（原型 05）：全量 MCP 调用记录 → 单次回放
- *  - 左：筛选 + 调用表；右：request_id 详情（网关链路 / JSON-RPC 请求与响应）
- *  - 底部：慢调用 P95 排行
- *  - 后端明细接口未上线时回退示例数据，并在页头标注
+ * 调用日志（PRD：调用明细）。
+ *
+ * 数据源：管理端 `/api/v1/call-logs`，由网关批量异步上报（保留 90 天）。
+ * 网关只上报 tools/call 与失败请求，且不落报文；详情展示链路与拒绝原因。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { consoleApi } from '@/api/console'
-import { demoCallDetail, demoCalls, demoSlowCalls } from '@/mocks/console'
-import { fmtBytes, fmtNum, highlightJson } from '@/utils/json'
-import type { CallDetail, CallRecord, CallQuery, SlowCall } from '@/types'
-
-const router = useRouter()
+import { fmtBytes, fmtNum } from '@/utils/json'
+import type { CallDetail, CallQuery, CallRecord, CallStats, GroupInfo, SlowCall, Tenant } from '@/types'
 
 const RANGES = [
-  { key: '15m', label: '15 分钟' },
-  { key: '1h', label: '1 小时' },
-  { key: '24h', label: '24 小时' },
-  { key: '7d', label: '7 天' }
+  { key: '15m', label: '15 分钟', minutes: 15 },
+  { key: '1h', label: '1 小时', minutes: 60 },
+  { key: '24h', label: '24 小时', minutes: 60 * 24 },
+  { key: '7d', label: '7 天', minutes: 60 * 24 * 7 }
 ]
 
-const range = ref('15m')
 const loading = ref(false)
-const demoMode = ref(false)
+const range = ref('15m')
 
+const tenants = ref<Tenant[]>([])
+const groups = ref<GroupInfo[]>([])
 const rows = ref<CallRecord[]>([])
 const total = ref(0)
 const pageNo = ref(1)
-const pageSize = 10
+const pageSize = 20
+const stats = ref<CallStats>({ total: 0, blocked: 0, throttled: 0 })
 
 const filters = reactive({
+  requestId: '',
+  tenantId: 'all' as 'all' | number,
   serverGroup: 'all',
   toolName: '',
-  result: 'all' as 'all' | 'success' | 'error',
-  instanceName: 'all',
-  clientName: 'all',
-  requestId: ''
+  keyPrefix: '',
+  clientName: '',
+  result: 'all'
 })
 
-const activeId = ref('')
+const activeId = ref<number | null>(null)
 const detail = ref<CallDetail | null>(null)
 const detailLoading = ref(false)
 const slow = ref<SlowCall[]>([])
-
-const metrics = computed(() => {
-  if (demoMode.value) return { total: 312480, fail: 2186, failRate: '0.70', p95: 412, clients: 4 }
-  return { total: total.value, fail: null as number | null, failRate: null as string | null, p95: null as number | null, clients: null as number | null }
-})
 
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 const rangeText = computed(() => {
@@ -56,108 +50,145 @@ const rangeText = computed(() => {
   const to = Math.min(pageNo.value * pageSize, total.value)
   return `${from}–${to} / ${fmtNum(total.value)}`
 })
+const rangeHours = computed(() => {
+  const minutes = RANGES.find((r) => r.key === range.value)?.minutes ?? 15
+  return Math.max(1, Math.ceil(minutes / 60))
+})
 
-/** 示例数据也要跟着筛选走，否则筛选看起来是坏的 */
-function filteredDemo(): CallRecord[] {
-  return demoCalls.filter((r) => {
-    if (filters.serverGroup !== 'all' && r.serverGroup !== filters.serverGroup) return false
-    if (filters.toolName && !r.toolName.includes(filters.toolName)) return false
-    if (filters.result === 'success' && r.isError) return false
-    if (filters.result === 'error' && !r.isError) return false
-    if (filters.instanceName !== 'all' && r.instanceName !== filters.instanceName) return false
-    if (filters.clientName !== 'all' && r.clientName !== filters.clientName) return false
-    if (filters.requestId && !r.requestId.includes(filters.requestId)) return false
-    return true
-  })
+/** 当前页统计：后端未提供按页聚合，页内均值只作为快速感知 */
+const pageAvg = computed(() => {
+  if (!rows.value.length) return null
+  return Math.round(rows.value.reduce((s, r) => s + r.latencyMs, 0) / rows.value.length)
+})
+
+/** 本地无时区的 ISO 秒级时间，后端按 LocalDateTime 解析 */
+function localIso(date: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(
+    date.getMinutes()
+  )}:${pad(date.getSeconds())}`
+}
+
+function rangeFrom(): string {
+  const minutes = RANGES.find((r) => r.key === range.value)?.minutes ?? 15
+  return localIso(new Date(Date.now() - minutes * 60_000))
+}
+
+function fmtTime(value?: string | null): string {
+  return value ? value.replace('T', ' ').slice(0, 19) : '--'
+}
+
+function buildQuery(): CallQuery {
+  return {
+    requestId: filters.requestId.trim() || undefined,
+    tenantId: filters.tenantId === 'all' ? undefined : filters.tenantId,
+    serverGroup: filters.serverGroup === 'all' ? undefined : filters.serverGroup,
+    toolName: filters.toolName.trim() || undefined,
+    keyPrefix: filters.keyPrefix.trim() || undefined,
+    clientName: filters.clientName.trim() || undefined,
+    result: filters.result,
+    from: rangeFrom(),
+    pageNo: pageNo.value,
+    pageSize
+  }
 }
 
 async function load(): Promise<void> {
   loading.value = true
-  const q: CallQuery = {
-    serverGroup: filters.serverGroup === 'all' ? undefined : filters.serverGroup,
-    toolName: filters.toolName || undefined,
-    result: filters.result,
-    instanceName: filters.instanceName === 'all' ? undefined : filters.instanceName,
-    clientName: filters.clientName === 'all' ? undefined : filters.clientName,
-    requestId: filters.requestId || undefined,
-    pageNo: pageNo.value,
-    pageSize
-  }
   try {
-    const res = await consoleApi.calls(q)
+    const res = await consoleApi.calls(buildQuery())
     rows.value = res.list ?? []
     total.value = res.total ?? rows.value.length
-    demoMode.value = false
   } catch {
-    demoMode.value = true
-    const list = filteredDemo()
-    total.value = list.length
-    rows.value = list.slice((pageNo.value - 1) * pageSize, pageNo.value * pageSize)
+    rows.value = []
+    total.value = 0
   } finally {
     loading.value = false
-    if (!activeId.value && rows.value.length) select(rows.value[0])
+  }
+  if (!rows.value.length) {
+    activeId.value = null
+    detail.value = null
+  } else if (!activeId.value || !rows.value.some((r) => r.id === activeId.value)) {
+    await select(rows.value[0])
   }
 }
 
 async function loadSlow(): Promise<void> {
   try {
-    slow.value = await consoleApi.slowCalls()
+    slow.value = await consoleApi.slowCalls(24, 5)
   } catch {
-    slow.value = demoSlowCalls
+    slow.value = []
+  }
+}
+
+async function loadStats(): Promise<void> {
+  try {
+    stats.value = await consoleApi.callStats(rangeHours.value)
+  } catch {
+    stats.value = { total: 0, blocked: 0, throttled: 0 }
   }
 }
 
 async function select(row: CallRecord): Promise<void> {
-  activeId.value = row.requestId
+  activeId.value = row.id
   detailLoading.value = true
   try {
-    detail.value = await consoleApi.callDetail(row.requestId)
+    detail.value = await consoleApi.callDetail(row.id)
   } catch {
-    detail.value = { ...demoCallDetail, ...row }
+    detail.value = null
   } finally {
     detailLoading.value = false
   }
 }
 
 function codeClass(row: CallRecord): string {
-  if (row.isError) return row.resultCode.startsWith('5') ? 'bad' : 'warn'
-  return 'ok'
+  if (!row.error) return 'ok'
+  return row.resultCode.startsWith('5') ? 'bad' : 'warn'
 }
 
 function onPage(delta: number): void {
   const next = pageNo.value + delta
   if (next < 1 || next > pageCount.value) return
   pageNo.value = next
-  activeId.value = ''
+  activeId.value = null
   detail.value = null
   load()
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
 watch(
-  () => [filters.serverGroup, filters.toolName, filters.result, filters.instanceName, filters.clientName, filters.requestId, range.value],
+  () => [
+    filters.requestId,
+    filters.tenantId,
+    filters.serverGroup,
+    filters.toolName,
+    filters.keyPrefix,
+    filters.clientName,
+    filters.result,
+    range.value
+  ],
   () => {
     clearTimeout(timer)
     timer = setTimeout(() => {
       pageNo.value = 1
-      activeId.value = ''
+      activeId.value = null
       detail.value = null
       load()
+      loadStats()
     }, 280)
   }
 )
-const requestHtml = computed(() => (detail.value ? highlightJson(detail.value.request) : ''))
-const responseHtml = computed(() => (detail.value ? highlightJson(detail.value.response) : ''))
 
-onMounted(() => {
-  load()
-  loadSlow()
+onMounted(async () => {
+  try {
+    const [t, g] = await Promise.all([consoleApi.tenants(), consoleApi.groups()])
+    tenants.value = t
+    groups.value = g
+  } catch {
+    // 筛选项加载失败不阻塞明细查询
+  }
+  await Promise.all([load(), loadSlow(), loadStats()])
 })
-
-function openInDebug(): void {
-  if (!detail.value) return
-  router.push({ path: '/debug', query: { tool: detail.value.toolName } })
-}
 </script>
 
 <template>
@@ -165,20 +196,11 @@ function openInDebug(): void {
     <div class="head">
       <div>
         <h1>调用日志</h1>
-        <div class="sub">
-          全量 MCP 调用记录，按 request_id 回放单次请求的网关链路
-          <span v-if="demoMode" class="chip" style="margin-left: 8px">示例数据</span>
-        </div>
+        <div class="sub">tools/call 与失败请求全量落库，按主键回放链路与拒绝原因</div>
       </div>
       <div class="acts">
         <div class="seg" role="group" aria-label="时间范围">
-          <button
-            v-for="r in RANGES"
-            :key="r.key"
-            type="button"
-            :class="{ on: range === r.key }"
-            @click="range = r.key"
-          >
+          <button v-for="r in RANGES" :key="r.key" type="button" :class="{ on: range === r.key }" @click="range = r.key">
             {{ r.label }}
           </button>
         </div>
@@ -190,45 +212,58 @@ function openInDebug(): void {
 
     <div class="metrics">
       <div class="metric">
-        <div class="lb">调用次数 <span>近 24h</span></div>
-        <span class="val">{{ fmtNum(metrics.total) }}<small>次</small></span>
-        <div class="ft">4 个实例汇总 · 统计口径为 tools/call</div>
+        <div class="lb">窗口调用 <span>TOTAL</span></div>
+        <span class="val">{{ fmtNum(stats.total) }}<small>条</small></span>
+        <div class="ft">近 {{ rangeHours }}h · 按时间倒序</div>
       </div>
       <div class="metric">
-        <div class="lb">失败 <span>isError</span></div>
-        <span class="val">
-          {{ metrics.fail === null ? '--' : fmtNum(metrics.fail) }}
-          <small v-if="metrics.failRate">({{ metrics.failRate }}%)</small>
-        </span>
-        <div class="ft">429 限流 1,204 · 5xx 982</div>
+        <div class="lb">被拦截 <span>BLOCKED</span></div>
+        <span class="val">{{ fmtNum(stats.blocked) }}<small>条</small></span>
+        <div class="ft">401 / 403 鉴权拒绝</div>
       </div>
       <div class="metric">
-        <div class="lb">P95 耗时 <span>ms</span></div>
-        <span class="val">{{ metrics.p95 ?? '--' }}<small>ms</small></span>
-        <div class="ft">慢调用阈值 800ms</div>
+        <div class="lb">限流 <span>429</span></div>
+        <span class="val">{{ fmtNum(stats.throttled) }}<small>条</small></span>
+        <div class="ft">密钥或分组 rpm 超限</div>
       </div>
       <div class="metric">
-        <div class="lb">活跃客户端 <span>API Key</span></div>
-        <span class="val">{{ metrics.clients ?? '--' }}<small>个</small></span>
-        <div class="ft">近 1 小时有调用</div>
+        <div class="lb">当前页均值 <span>LATENCY</span></div>
+        <span class="val">{{ pageAvg ?? '--' }}<small>ms</small></span>
+        <div class="ft">页内 {{ rows.length }} 条</div>
       </div>
     </div>
 
     <div class="card">
       <div class="fbar">
         <div class="field">
-          <label>服务</label>
+          <label>request_id</label>
+          <input v-model="filters.requestId" class="inp" placeholder="精确匹配" />
+        </div>
+        <div class="field">
+          <label>租户</label>
+          <select v-model="filters.tenantId" class="inp">
+            <option value="all">全部租户</option>
+            <option v-for="t in tenants" :key="t.id" :value="t.id">{{ t.name }}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>分组</label>
           <select v-model="filters.serverGroup" class="inp">
             <option value="all">全部分组</option>
-            <option value="default">default</option>
-            <option value="finance">finance</option>
-            <option value="oa">oa</option>
-            <option value="cs">cs</option>
+            <option v-for="g in groups" :key="g.name" :value="g.name">{{ g.name }}</option>
           </select>
         </div>
         <div class="field">
           <label>工具</label>
-          <input v-model="filters.toolName" class="inp" placeholder="tool_name 前缀" />
+          <input v-model="filters.toolName" class="inp" placeholder="工具名精确匹配" />
+        </div>
+        <div class="field">
+          <label>密钥前缀</label>
+          <input v-model="filters.keyPrefix" class="inp" placeholder="xs_live_…" />
+        </div>
+        <div class="field">
+          <label>客户端</label>
+          <input v-model="filters.clientName" class="inp" placeholder="模糊匹配" />
         </div>
         <div class="field">
           <label>结果</label>
@@ -236,27 +271,8 @@ function openInDebug(): void {
             <option value="all">全部</option>
             <option value="success">成功</option>
             <option value="error">失败</option>
+            <option value="429">限流 429</option>
           </select>
-        </div>
-        <div class="field">
-          <label>实例</label>
-          <select v-model="filters.instanceName" class="inp">
-            <option value="all">全部实例</option>
-            <option value="gw-a">gw-a</option>
-            <option value="gw-b">gw-b</option>
-            <option value="gw-c">gw-c</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>客户端</label>
-          <select v-model="filters.clientName" class="inp">
-            <option value="all">全部</option>
-            <option v-for="c in [...new Set(demoCalls.map((r) => r.clientName))]" :key="c" :value="c">{{ c }}</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>request_id</label>
-          <input v-model="filters.requestId" class="inp" placeholder="req_…" />
         </div>
       </div>
     </div>
@@ -265,64 +281,62 @@ function openInDebug(): void {
       <div class="card">
         <div class="ch pad">
           <h2>调用记录</h2>
-          <span class="hint">点行查看链路与报文</span>
-          <div class="r">
-            <span>{{ rangeText }}</span>
-          </div>
+          <span class="hint">点行查看链路与拒绝原因</span>
+          <div class="r">{{ rangeText }}</div>
         </div>
         <div class="tblwrap">
-        <table class="table-fit">
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>request_id</th>
-              <th>工具</th>
-              <th>分组 / 实例</th>
-              <th>客户端</th>
-              <th style="text-align: right">结果</th>
-              <th style="text-align: right">耗时</th>
-              <th style="text-align: right">大小</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="row in rows"
-              :key="row.requestId"
-              :class="{ on: activeId === row.requestId }"
-              @click="select(row)"
-            >
-              <td class="num" style="text-align: left">{{ row.calledAt }}</td>
-              <td>
-                <span class="mono" style="font-size: 10.5px">{{ row.requestId.replace('req_', '') }}</span>
-              </td>
-              <td><span class="sname tool-n" :title="row.toolName">{{ row.toolName }}</span></td>
-              <td><span class="mono" style="font-size: 10.5px">{{ row.serverGroup }}/{{ row.instanceName }}</span></td>
-              <td>{{ row.clientName }}</td>
-              <td style="text-align: right">
-                <span class="st" :class="codeClass(row)"><i></i>{{ row.resultCode }}</span>
-              </td>
-              <td class="num">
-                <span
-                  :style="{
-                    color:
-                      row.latencyMs >= 1500
-                        ? 'var(--danger-text)'
-                        : row.latencyMs >= 800
-                          ? 'var(--warning-text)'
-                          : undefined
-                  }"
-                  >{{ row.latencyMs }}</span
-                >
-              </td>
-              <td class="num">{{ fmtBytes(row.responseBytes) }}</td>
-            </tr>
-            <tr v-if="!rows.length && !loading">
-              <td colspan="8">
-                <div class="empty">当前筛选下没有调用记录</div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+          <table class="table-fit">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>request_id</th>
+                <th>工具</th>
+                <th>分组</th>
+                <th>租户</th>
+                <th>客户端</th>
+                <th style="text-align: right">结果</th>
+                <th style="text-align: right">耗时</th>
+                <th style="text-align: right">大小</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="row in rows"
+                :key="row.id"
+                :class="{ on: activeId === row.id }"
+                @click="select(row)"
+              >
+                <td class="num" style="text-align: left">{{ fmtTime(row.calledAt) }}</td>
+                <td>
+                  <span class="mono" style="font-size: 10.5px">{{ row.requestId }}</span>
+                </td>
+                <td><span class="sname tool-n" :title="row.toolName">{{ row.toolName || row.method || '--' }}</span></td>
+                <td class="mono">{{ row.serverGroup || '--' }}</td>
+                <td>{{ row.tenantName || '--' }}</td>
+                <td>{{ row.clientName || '--' }}</td>
+                <td style="text-align: right">
+                  <span class="st" :class="codeClass(row)"><i></i>{{ row.resultCode }}</span>
+                </td>
+                <td class="num">
+                  <span
+                    :style="{
+                      color:
+                        row.latencyMs >= 1500
+                          ? 'var(--danger-text)'
+                          : row.latencyMs >= 800
+                            ? 'var(--warning-text)'
+                            : undefined
+                    }"
+                    >{{ row.latencyMs }}</span
+                  >
+                </td>
+                <td class="num">{{ fmtBytes(row.responseBytes) }}</td>
+              </tr>
+              <tr v-if="!rows.length && !loading">
+                <td colspan="9"><div class="empty">当前筛选下没有调用记录</div></td>
+              </tr>
+            </tbody>
+          </table>
         </div>
         <div class="foot">
           <span>{{ rangeText }}</span>
@@ -336,32 +350,38 @@ function openInDebug(): void {
       <div class="card">
         <div class="ch pad">
           <h2>调用详情</h2>
-          <span class="hint">{{ detailLoading ? '加载中…' : detail?.requestId?.replace('req_', '') || '未选择' }}</span>
+          <span class="hint">{{ detailLoading ? '加载中…' : detail?.log.requestId || '未选择' }}</span>
         </div>
         <template v-if="detail">
           <div class="chain vert">
-            <template v-for="(n, i) in detail.trace" :key="n.name">
+            <template v-for="(n, i) in detail.chain" :key="n.name">
               <div class="n">
                 <b>{{ n.name }}</b>
-                {{ n.detail }} · {{ n.costMs }}ms
+                {{ n.detail }}<template v-if="n.costMs"> · {{ n.costMs }}ms</template>
               </div>
-              <span v-if="i < detail.trace.length - 1" class="a"></span>
+              <span v-if="i < detail.chain.length - 1" class="a"></span>
             </template>
           </div>
-          <div class="sec">请求 · tools/call</div>
-          <div class="code" style="margin: 0 15px 10px; max-height: 176px" v-html="requestHtml"></div>
-          <div class="sec">响应 · {{ detail.resultCode }} {{ detail.isError ? 'isError' : 'OK' }}</div>
-          <div class="code" style="margin: 0 15px 10px; max-height: 176px" v-html="responseHtml"></div>
-          <div class="kv"><span>耗时</span><b>{{ detail.latencyMs }} ms</b></div>
-          <div class="kv"><span>响应大小</span><b>{{ fmtBytes(detail.responseBytes) }}</b></div>
-          <div class="kv"><span>客户端</span><b>{{ detail.clientName }}</b></div>
-          <div class="kv"><span>密钥前缀</span><b>{{ detail.apiKeyPrefix || '--' }}</b></div>
+          <div class="kv"><span>方法</span><b>{{ detail.log.method || '--' }}</b></div>
+          <div class="kv"><span>工具</span><b>{{ detail.log.toolName || '--' }}</b></div>
+          <div class="kv"><span>分组</span><b>{{ detail.log.serverGroup || '--' }}</b></div>
+          <div class="kv"><span>服务</span><b>{{ detail.log.service || '--' }}</b></div>
+          <div class="kv"><span>租户</span><b>{{ detail.log.tenantName || '--' }}</b></div>
+          <div class="kv"><span>密钥前缀</span><b>{{ detail.log.keyPrefix || '--' }}</b></div>
+          <div class="kv"><span>客户端</span><b>{{ detail.log.clientName || '--' }}</b></div>
+          <div class="kv"><span>来源地址</span><b>{{ detail.log.remoteAddr || '--' }}</b></div>
+          <div class="kv"><span>实例</span><b>{{ detail.log.instanceId || '--' }}</b></div>
+          <div class="kv"><span>结果</span><b>{{ detail.log.resultCode }} · {{ detail.log.error ? '失败' : '成功' }}</b></div>
+          <div v-if="detail.log.rejectReason" class="kv">
+            <span>拒绝原因</span><b>{{ detail.log.rejectReason }}</b>
+          </div>
+          <div class="kv"><span>耗时</span><b>{{ detail.log.latencyMs }} ms</b></div>
+          <div class="kv"><span>响应大小</span><b>{{ fmtBytes(detail.log.responseBytes) }}</b></div>
           <div class="kv" style="border-bottom: 1px solid var(--border-default)">
-            <span>实例</span><b>{{ detail.instanceName }}</b>
+            <span>时间</span><b>{{ fmtTime(detail.log.calledAt) }}</b>
           </div>
           <div class="pad" style="display: flex; gap: 8px; justify-content: flex-end">
-            <button type="button" class="btn ghost" @click="select(detail)">查看链路</button>
-            <button type="button" class="btn pri" @click="openInDebug">在调试台打开 →</button>
+            <button type="button" class="btn ghost" @click="select(detail.log)">重新加载</button>
           </div>
         </template>
         <div v-else class="pad">
@@ -373,38 +393,43 @@ function openInDebug(): void {
     <div class="card">
       <div class="ch pad">
         <h2>慢调用 Top 5</h2>
-        <span class="hint">P95 &gt; 800ms</span>
-        <div class="r">按 P95 降序</div>
+        <span class="hint">近 24h · 按平均耗时降序</span>
+        <div class="r">平均 / 最大 / 次数</div>
       </div>
       <table>
         <thead>
           <tr>
             <th>工具</th>
-            <th>服务</th>
-            <th style="text-align: right">P95</th>
+            <th>分组</th>
+            <th style="text-align: right">平均</th>
             <th style="text-align: right">最大</th>
             <th style="text-align: right">调用数</th>
             <th>分布</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="s in slow" :key="s.toolName">
+          <tr v-for="s in slow" :key="`${s.serverGroup}/${s.toolName}`">
             <td><span class="sname">{{ s.toolName }}</span></td>
-            <td class="mono">{{ s.service }}</td>
-            <td class="num">{{ fmtNum(s.p95Ms) }} ms</td>
+            <td class="mono">{{ s.serverGroup || '--' }}</td>
+            <td class="num">{{ fmtNum(s.avgMs) }} ms</td>
             <td class="num">{{ fmtNum(s.maxMs) }} ms</td>
             <td class="num">{{ fmtNum(s.calls) }}</td>
             <td>
               <div class="pbar">
                 <div class="t">
                   <i
-                    :class="s.p95Ms >= 1500 ? 'bad' : 'warn'"
-                    :style="{ width: Math.min(100, (s.p95Ms / 2000) * 100) + '%', background: s.p95Ms >= 1500 ? 'var(--danger)' : 'var(--warning)' }"
+                    :style="{
+                      width: Math.min(100, (s.avgMs / 2000) * 100) + '%',
+                      background: s.avgMs >= 1500 ? 'var(--danger)' : 'var(--warning)'
+                    }"
                   ></i>
                 </div>
-                <span>{{ Math.round((s.p95Ms / 2000) * 100) }}%</span>
+                <span>{{ Math.round(Math.min(100, (s.avgMs / 2000) * 100)) }}%</span>
               </div>
             </td>
+          </tr>
+          <tr v-if="!slow.length">
+            <td colspan="6"><div class="empty">近 24h 没有慢调用记录</div></td>
           </tr>
         </tbody>
       </table>

@@ -61,6 +61,8 @@ const instancesTotal = computed(() => overview.value?.instances.total ?? 0)
 const toolTotal = computed(() => overview.value?.totalTools ?? 0)
 const serviceTotal = computed(() => overview.value?.serviceCount ?? 0)
 const callCount1h = computed(() => overview.value?.hourCallCount ?? 0)
+/** 近 1h 失败数与调用量同源（调用明细），失败率必须用同一窗口，不能拿累计失败数去除 1h 调用量 */
+const hourFail = computed(() => overview.value?.hourFailCount ?? 0)
 const totalCalls = computed(() => overview.value?.totalCalls ?? 0)
 // 后端 successRate 口径为 0-100 百分数，直接使用
 const successRate = computed(() => overview.value?.successRate ?? 0)
@@ -211,7 +213,7 @@ const series = computed(() => overview.value?.qpsSeries ?? [])
  */
 const bucketCalls = computed(() => series.value.map((p) => p.calls ?? Math.round((p.qps ?? 0) * 300)))
 const trafficPeak = computed(() => bucketCalls.value.reduce((max, v) => Math.max(max, v), 0))
-/** 有流量 = 桶里有调用 或 近一小时调用量 > 0（快照差分口径，两边互为兜底） */
+/** 有流量 = 桶里有调用 或 近一小时调用量 > 0（明细与快照差分口径，两边互为兜底） */
 const hasTraffic = computed(() => trafficPeak.value > 0 || callCount1h.value > 0)
 /* 有效桶数：5 分钟粒度共 12 桶。只有零星几个桶有数时，折线没有形状，
  * 画出来是一张"贴着底的网格 + 三根尖刺"，比不画更误导 —— 降级为文字说明。 */
@@ -440,8 +442,8 @@ function goService(row: { service: string }) {
         <div class="lb">1h 调用量<span>工具调用</span></div>
         <div class="val">{{ abbrNumber(Math.round(dCalls)) }}<small>次</small></div>
         <div class="ft">
-          失败 {{ formatNumber(totalFail) }} 次<template v-if="callCount1h">
-            · 失败率 {{ ((totalFail / Math.max(callCount1h, 1)) * 100).toFixed(1) }}%</template
+          失败 {{ formatNumber(hourFail) }} 次<template v-if="callCount1h">
+            · 失败率 {{ ((hourFail / Math.max(callCount1h, 1)) * 100).toFixed(1) }}%</template
           >
         </div>
         <div class="spark">
@@ -495,10 +497,10 @@ function goService(row: { service: string }) {
         <div class="card">
           <div class="ch">
             <h2>调用量</h2>
-            <span class="hint">近 1 小时 · 5 分钟粒度</span>
+            <span class="hint">近 1 小时 · 5 分钟粒度 · 来源：调用明细</span>
             <div class="r">
               <span class="lg"><i class="ok"></i>调用次数 {{ abbrNumber(callCount1h) }}</span>
-              <span class="lg"><i class="bad"></i>失败 {{ formatNumber(totalFail) }}</span>
+              <span class="lg"><i class="bad"></i>失败 {{ formatNumber(hourFail) }}</span>
             </div>
           </div>
           <div class="chart-wrap">

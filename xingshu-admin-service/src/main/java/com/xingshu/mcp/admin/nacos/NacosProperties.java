@@ -48,6 +48,9 @@ public class NacosProperties {
     /** 网关服务清单配置契约（dataId/group） */
     private ServiceList serviceList = new ServiceList();
 
+    /** 网关鉴权快照配置契约（dataId/group） */
+    private Authz authz = new Authz();
+
     /**
      * 解析集群节点地址列表：逗号分隔、去空白、补 http:// 前缀、去尾斜杠。
      */
@@ -95,6 +98,12 @@ public class NacosProperties {
     @Data
     public static class ServiceList {
         private String dataId = "mcp-gateway-service-list.json";
+        private String group = "mcp-gateway";
+    }
+
+    @Data
+    public static class Authz {
+        private String dataId = "mcp-gateway-authz.json";
         private String group = "mcp-gateway";
     }
 }

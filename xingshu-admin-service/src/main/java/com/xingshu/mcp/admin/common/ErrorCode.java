@@ -4,7 +4,7 @@ import lombok.Getter;
 
 /**
  * 错误码段约定（03 篇 §8）：
- * 1xxx 认证/权限；2xxx Nacos 交互；3xxx YApi；4xxx 校验；5xxx 网关实例；9999 系统兜底。
+ * 1xxx 认证/权限；2xxx Nacos 交互；3xxx 接口文档来源（YApi / OpenAPI）；4xxx 校验；5xxx 网关实例；9999 系统兜底。
  */
 @Getter
 public enum ErrorCode {
@@ -23,12 +23,13 @@ public enum ErrorCode {
     NACOS_NOT_FOUND(2002, "Nacos 中不存在目标 MCP 服务"),
     NACOS_TIMEOUT(2003, "Nacos 请求超时"),
     SERVICE_LIST_PUBLISH_ERROR(2010, "服务清单配置发布失败"),
+    AUTHZ_PUBLISH_ERROR(2011, "鉴权快照配置发布失败"),
     MCP_REGISTRY_UNAVAILABLE(2020, "MCP 注册中心未配置"),
 
-    // ---- 3xxx YApi ----
-    YAPI_ERROR(3000, "YApi 交互失败"),
-    YAPI_AUTH_ERROR(3001, "YApi token 失效或权限不足"),
-    YAPI_PROJECT_NOT_FOUND(3002, "YApi 项目配置不存在"),
+    // ---- 3xxx 接口文档来源 ----
+    API_DOC_ERROR(3000, "接口文档来源交互失败"),
+    API_DOC_AUTH_ERROR(3001, "来源凭证失效或权限不足"),
+    API_DOC_SOURCE_NOT_FOUND(3002, "接口来源配置不存在"),
     API_DOC_SOURCE_UNAVAILABLE(3010, "API 文档源未配置"),
 
     // ---- 4xxx 校验 ----
@@ -36,6 +37,10 @@ public enum ErrorCode {
     TEMPLATE_INVALID(4001, "协议转化模版校验失败"),
     TOOL_NAME_INVALID(4002, "工具名不合法"),
     DRAFT_STATE_INVALID(4003, "草稿状态不允许该操作"),
+    TENANT_NOT_FOUND(4010, "租户不存在"),
+    API_KEY_NOT_FOUND(4011, "API Key 不存在"),
+    TENANT_IN_USE(4012, "租户下仍有密钥，无法删除"),
+    CALL_LOG_NOT_FOUND(4013, "调用记录不存在"),
 
     // ---- 5xxx 网关实例 ----
     GATEWAY_ERROR(5000, "网关实例交互失败"),

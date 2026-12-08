@@ -13,8 +13,8 @@ import java.security.SecureRandom;
 import java.util.Base64;
 
 /**
- * AES-256-GCM 加解密工具：YApi token 等敏感配置加密入库。
- * 密钥由环境变量注入，内部 SHA-256 派生 32 字节密钥；输出 = Base64(IV || 密文)。
+ * AES-256-GCM 加解密工具：接口来源凭证（YApi token / OpenAPI 鉴权值）加密入库。
+ * 密钥由环境变量注入，内部 SHA-256 派生 32 字节密钥；输出 = Base64(IV || 密文)。\n * <p>配置键沿用 {@code xingshu.yapi.aes-key}（环境变量 {@code YAPI_AES_KEY}）：\n * 属部署契约，改名会让存量环境启动失败，故仅作为历史键名保留。</p>
  */
 @Slf4j
 @Component

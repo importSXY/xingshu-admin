@@ -44,9 +44,13 @@ const ACTION_LABELS: Record<string, string> = {
   'instance.delete': '删除网关实例',
   'debug.invoke': '在线调试工具',
   'user.updateRoles': '修改用户角色',
-  'yapi.project.create': '新建 YApi 项目',
-  'yapi.project.update': '修改 YApi 项目',
-  'yapi.project.delete': '删除 YApi 项目'
+  'api-doc-source.create': '新建接口来源',
+  'api-doc-source.update': '修改接口来源',
+  'api-doc-source.delete': '删除接口来源',
+  // 历史动作名（改名前产生），仅用于回显旧记录
+  'yapi.project.create': '新建 YApi 项目（历史）',
+  'yapi.project.update': '修改 YApi 项目（历史）',
+  'yapi.project.delete': '删除 YApi 项目（历史）'
 }
 const actionLabel = (action: string) => ACTION_LABELS[action] ?? action
 
@@ -71,6 +75,9 @@ const ACTION_NOTES: Record<string, string> = {
   'instance.delete': '实例摘除，流量转移到其余实例',
   'debug.invoke': '调试台直连工具，可能产生副作用',
   'user.updateRoles': '角色变更，下一个请求即生效',
+  'api-doc-source.create': '新增接口来源，可用于接口同步',
+  'api-doc-source.update': '修改接口来源同步配置',
+  'api-doc-source.delete': '删除接口来源，停止接口同步',
   'yapi.project.create': '新增 YApi 项目，用于接口同步',
   'yapi.project.update': '修改 YApi 项目同步配置',
   'yapi.project.delete': '删除 YApi 项目，停止接口同步'
@@ -116,7 +123,7 @@ function targetText(row: AuditLog): string {
     case 'tool':
       return `工具 ${targetId}` // {服务名}/{工具名}
     case 'draft': {
-      if (action === 'draft.create') return `YApi 项目 ${name ?? `#${targetId}`}`
+      if (action === 'draft.create') return `接口来源 ${name ?? `#${targetId}`}`
       const arrow = targetId.indexOf('->')
       return arrow > 0
         ? `草稿 ${name ?? `#${targetId.slice(0, arrow)}`} → ${targetId.slice(arrow + 2)}`
@@ -131,8 +138,9 @@ function targetText(row: AuditLog): string {
     }
     case 'user':
       return `用户 ${name ?? `#${targetId}`}`
-    case 'yapi-project':
-      return /^\d+$/.test(targetId) ? `YApi 项目 ${name ?? `#${targetId}`}` : `YApi 项目 ${targetId}`
+    case 'api-doc-source':
+    case 'yapi-project': // 兼容改名前的历史审计记录
+      return /^\d+$/.test(targetId) ? `接口来源 ${name ?? `#${targetId}`}` : `接口来源 ${targetId}`
     default:
       return `${targetType}/${targetId}`
   }
@@ -154,7 +162,7 @@ function clock(iso?: string): string {
 function categoryOf(action: string): 'config' | 'key' | 'login' | 'other' {
   if (action.startsWith('key.') || action.includes('key')) return 'key'
   if (action === 'login' || action.startsWith('auth.')) return 'login'
-  if (/^(service|tool|draft|instance|yapi|user)\./.test(action)) return 'config'
+  if (/^(service|tool|draft|instance|api-doc-source|yapi|user)\./.test(action)) return 'config'
   return 'other'
 }
 
@@ -345,7 +353,7 @@ onMounted(load)
             <option value="draft">导入草稿</option>
             <option value="instance">网关实例</option>
             <option value="user">用户</option>
-            <option value="yapi-project">YApi 项目</option>
+            <option value="api-doc-source">接口来源</option>
           </select>
         </div>
         <div class="field">

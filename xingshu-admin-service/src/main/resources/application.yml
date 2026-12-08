@@ -83,6 +83,10 @@ xingshu:
     service-list:
       data-id: mcp-gateway-service-list.json
       group: mcp-gateway
+    # 网关鉴权快照配置（与网关 AuthzRefresher 的契约：租户/密钥/分组授权/分组限流）
+    authz:
+      data-id: mcp-gateway-authz.json
+      group: mcp-gateway
   # 网关 /internal/** 访问令牌（须与网关 xingshu.mcp.gateway.internal-token 一致）
   gateway:
     internal-token: ${GATEWAY_INTERNAL_TOKEN:}
@@ -97,6 +101,10 @@ xingshu:
     # 凭证 AES-256 密钥（任意字符串，内部 SHA-256 派生 32 字节密钥）
     # 基础配置不提供默认值：dev 见 application-dev.yml，prod 必须注入。
     aes-key: ${YAPI_AES_KEY:}
-  # 在线调试
+  # 在线调试（MCP 通道以 xingshu.gateway.internal-token 直通网关鉴权，无需租户 API Key）
   debug:
     call-timeout-ms: 35000     # 大于网关 30s 硬编码上限
+  # 调用明细
+  call-log:
+    retention-days: ${CALL_LOG_RETENTION_DAYS:90}   # 保留天数（PRD L-8），每天 03:10 分批清理
+    clean-batch-size: 5000

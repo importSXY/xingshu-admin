@@ -263,7 +263,8 @@ function yPct(px: number): number {
 }
 
 /* ---- 拓扑：动态消费端（右侧） ----
- * 来自 /monitor/consumers：网关按 X-MCP-Client / User-Agent + 来源地址识别客户端，
+ * 来自 /monitor/consumers：网关以鉴权通过后的密钥为主体聚合（密钥名作展示名），
+ * User-Agent / 来源地址作为副信息；未启用鉴权时退回客户端自报特征。
  * 这里取最近活跃的前几个渲染成节点组，其余通过总数体现。 */
 const CON_CARD_H = 62
 const CON_GAP = 8
