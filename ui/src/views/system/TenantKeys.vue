@@ -388,13 +388,13 @@ onMounted(load)
             <td class="mono">{{ fmtTime(t.createdAt) }}</td>
             <td class="mono">{{ t.note || '--' }}</td>
             <td style="text-align: right; white-space: nowrap" @click.stop>
-              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="openTenantDialog(t)">
+              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: var(--fs-2xs)" @click="openTenantDialog(t)">
                 编辑
               </button>
-              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="toggleTenant(t)">
+              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: var(--fs-2xs)" @click="toggleTenant(t)">
                 {{ t.status === 'ENABLED' ? '停用' : '启用' }}
               </button>
-              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="removeTenant(t)">
+              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: var(--fs-2xs)" @click="removeTenant(t)">
                 删除
               </button>
             </td>
@@ -437,7 +437,7 @@ onMounted(load)
               <span class="chip" :class="g.overridden ? 'ok' : ''">{{ g.overridden ? '显式配置' : '密钥额度之和' }}</span>
             </td>
             <td style="text-align: right">
-              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="openGroupDialog(g)">
+              <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: var(--fs-2xs)" @click="openGroupDialog(g)">
                 调整
               </button>
             </td>
@@ -450,7 +450,7 @@ onMounted(load)
     </div>
 
     <div class="grid2 wide2">
-      <div class="card">
+      <div class="card keys">
         <div class="ch pad">
           <h2>API 密钥</h2>
           <span class="hint">
@@ -489,13 +489,13 @@ onMounted(load)
               </td>
               <td style="text-align: right; white-space: nowrap">
                 <template v-if="k.status === 'ACTIVE' || k.status === 'ROTATING'">
-                  <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="openKeyDialog(k)">
+                  <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: var(--fs-2xs)" @click="openKeyDialog(k)">
                     授权
                   </button>
-                  <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="rotateKey(k)">
+                  <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: var(--fs-2xs)" @click="rotateKey(k)">
                     轮换
                   </button>
-                  <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: 10px" @click="revokeKey(k)">
+                  <button type="button" class="btn ghost" style="padding: 2px 6px; font-size: var(--fs-2xs)" @click="revokeKey(k)">
                     吊销
                   </button>
                 </template>
@@ -507,8 +507,9 @@ onMounted(load)
             </tr>
           </tbody>
         </table>
-        <div class="note" style="margin-top: 12px">
-          网关只保存 SHA-256 指纹：请求携带 Bearer Key → 展示前缀查表 → 指纹比对 → 分组授权校验。
+        <div class="note">
+          网关只保存 SHA-256 指纹：请求携带 Bearer Key → 展示前缀查表 → 指纹比对 → 分组授权校验。已吊销或不存在的 Key
+          统一返回 401，避免被枚举。
         </div>
       </div>
 
@@ -517,7 +518,7 @@ onMounted(load)
           <h2>签发密钥</h2>
           <div class="r">仅 Admin</div>
         </div>
-        <div class="pad" style="display: flex; flex-direction: column; gap: 9px">
+        <div class="pad issue-form">
           <div class="field">
             <label>租户</label>
             <select v-model.number="issueForm.tenantId" class="inp">
@@ -536,7 +537,7 @@ onMounted(load)
             <label>有效期（天，留空为长期）</label>
             <input v-model.number="issueForm.expiresInDays" type="number" min="1" class="inp" placeholder="长期有效" />
           </div>
-          <div class="field">
+          <div class="field full">
             <label>授权分组</label>
             <el-select v-model="issueForm.groups" multiple placeholder="选择可访问的分组" style="width: 100%">
               <el-option v-for="g in groups" :key="g.name" :label="g.name" :value="g.name" />
@@ -550,13 +551,6 @@ onMounted(load)
             {{ issueSaving ? '生成中…' : '生成密钥' }}
           </button>
         </div>
-
-        <div class="sec">安全策略</div>
-        <div class="kv"><span>存储方式</span><b>SHA-256 指纹</b></div>
-        <div class="kv"><span>明文展示</span><b>仅签发 / 轮换一次</b></div>
-        <div class="kv"><span>轮换宽限期</span><b>24 小时</b></div>
-        <div class="kv"><span>吊销生效</span><b>≤ 30s</b></div>
-        <div class="note">已吊销或不存在的 Key 统一返回 401，避免被枚举。</div>
       </div>
     </div>
 
@@ -668,3 +662,36 @@ onMounted(load)
     </el-dialog>
   </div>
 </template>
+
+<style scoped>
+/* 「API 密钥」与「签发密钥」同处一行，两卡必须等高。
+ * console.scss 里 .grid2 是 align-items: start（各按内容高度收口），
+ * 密钥少的时候左卡只剩一百多像素，右卡的表单却要撑到几百像素，
+ * 于是左卡下方留出断口，看起来像少加载了一块。
+ * 这里改成 stretch：差值落在卡内——左卡多出来的高度停在注脚上方（注脚吸底），
+ * 有边框和分隔收口，读起来是列表留白，而不是页面空洞。 */
+.console .grid2.wide2 {
+  align-items: stretch;
+}
+.card.keys {
+  display: flex;
+  flex-direction: column;
+}
+.card.keys .note {
+  margin-top: auto;
+}
+
+/* 签发表单：430px 一列排 7 个控件会把右卡拉到左卡的 2~3 倍高。
+ * 改成两列后高度回落到与左卡同一量级；授权分组要放下多选标签，占整行。 */
+.console .pad.issue-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px 13px;
+}
+.pad.issue-form .full {
+  grid-column: 1 / -1;
+}
+.pad.issue-form .btn.pri {
+  align-self: end;
+}
+</style>

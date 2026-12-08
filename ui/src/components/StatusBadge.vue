@@ -79,7 +79,7 @@ const label = computed(() =>
   background: currentColor;
 }
 .badge-icon {
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 .badge-icon.is-spinning {
   animation: spin 1s linear infinite;

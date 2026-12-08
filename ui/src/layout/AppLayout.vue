@@ -310,7 +310,7 @@ const initials = computed(() => {
   line-height: 1.3;
 }
 .brand-text small {
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
   font-family: var(--font-mono);
@@ -323,7 +323,7 @@ const initials = computed(() => {
   overflow-x: hidden;
 }
 .nav-sec {
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   color: var(--text-tertiary);
   letter-spacing: 0.12em;
   padding: 12px 8px 5px;
@@ -339,7 +339,7 @@ const initials = computed(() => {
   margin-bottom: 1px;
   border-radius: 5px;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-decoration: none;
   white-space: nowrap;
   transition:
@@ -376,7 +376,7 @@ const initials = computed(() => {
 .nav-n {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   color: var(--text-tertiary);
 }
 .nav-i.on .nav-n {
@@ -386,7 +386,7 @@ const initials = computed(() => {
 .side-foot {
   border-top: 1px solid var(--border-default);
   padding: 12px 6px 14px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
   flex-shrink: 0;
 }
@@ -430,7 +430,7 @@ const initials = computed(() => {
 .side-foot small {
   display: block;
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   margin-top: 8px;
 }
 
@@ -456,7 +456,7 @@ const initials = computed(() => {
   z-index: 5;
 }
 .crumb {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-tertiary);
   white-space: nowrap;
   overflow: hidden;
@@ -474,7 +474,7 @@ const initials = computed(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
   white-space: nowrap;
 }
@@ -490,7 +490,7 @@ const initials = computed(() => {
   align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   letter-spacing: 0.1em;
   padding: 3px 8px;
   border-radius: 4px;
@@ -558,20 +558,20 @@ const initials = computed(() => {
   background: color-mix(in oklab, var(--accent) 28%, var(--bg-subtle));
   color: var(--accent-text);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   display: grid;
   place-items: center;
   flex: 0 0 auto;
 }
 .who {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .caret {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-tertiary);
 }
 

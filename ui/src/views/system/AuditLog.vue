@@ -408,9 +408,9 @@ onMounted(load)
             >
               <td class="num" style="text-align: left">{{ clock(r.createdAt) }}</td>
               <td><span class="sname">{{ r.operatorEmail }}</span></td>
-              <td><span class="mono" style="font-size: 10.5px">{{ r.action }}</span></td>
+              <td><span class="mono" style="font-size: var(--fs-xs)">{{ r.action }}</span></td>
               <td>{{ targetText(r) }}</td>
-              <td class="mono" style="font-size: 10px">{{ ipText(r.ip) }}</td>
+              <td class="mono" style="font-size: var(--fs-2xs)">{{ ipText(r.ip) }}</td>
               <td style="text-align: right">
                 <span class="st" :class="r.result === 'SUCCESS' ? 'ok' : 'bad'">
                   <i></i>{{ r.result === 'SUCCESS' ? '成功' : '失败' }}
@@ -511,7 +511,7 @@ onMounted(load)
           <tr v-for="r in highRiskRows" :key="'hr-' + (r.id ?? r.createdAt + r.action)" @click="current = r">
             <td class="num" style="text-align: left">{{ clock(r.createdAt) }}</td>
             <td><span class="sname">{{ r.operatorEmail }}</span></td>
-            <td class="mono" style="font-size: 10.5px">{{ r.action }}</td>
+            <td class="mono" style="font-size: var(--fs-xs)">{{ r.action }}</td>
             <td>{{ targetText(r) }}</td>
             <td>
               <span class="st" :class="riskOf(r).cls"><i></i>{{ riskOf(r).text }}</span>
@@ -541,5 +541,20 @@ onMounted(load)
   max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 「操作记录」和「操作详情」的行数/内容天然不对等，两卡各自收口时
+ * 矮的那一侧下方会空出一条页面级空洞（详情选中不同记录高度还会来回变）。
+ * 统一 stretch：底边对齐，差值收进卡内——分页条与按钮行吸底。 */
+.console .grid2.wide2 {
+  align-items: stretch;
+}
+.grid2.wide2 > .card {
+  display: flex;
+  flex-direction: column;
+}
+.grid2.wide2 > .card > .foot,
+.grid2.wide2 > .card > .pad:last-child:has(.btn) {
+  margin-top: auto;
 }
 </style>

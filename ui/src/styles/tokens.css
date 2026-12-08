@@ -59,6 +59,17 @@
   --text-2xl: 30px;    /* 页标题 = 正文 2× */
   --text-3xl: 40px;    /* 展示数字，仅 hero / 大指标 */
 
+  /* ===== 控制台字号阶梯（.console 作用域内使用） =====
+   * 原实现按原型把控制台排成 9 / 9.5 / 10 / 10.5 / 11 / 11.5 / 12.5 七个小档，
+   * 七档差别不足 1px，视觉上分不出层级，却让中文普遍落到 9–10px——低于可读下限。
+   * 这里收敛成三级并整体上抬：辅助 11 / 正文 12 / 标题 13，
+   * 标题与指标数字继续用 --text-lg 及以上，避免控制台内部再出现第七种字号。
+   * 要整体再放大只改 --ui-font-scale（1.08 ≈ +8%），不必逐条改声明。 */
+  --ui-font-scale: 1;
+  --fs-2xs: calc(11px * var(--ui-font-scale));  /* 角标、UUID、时间戳等辅助信息 */
+  --fs-xs: calc(12px * var(--ui-font-scale));   /* 表格正文、按钮、徽章 */
+  --fs-sm: calc(13px * var(--ui-font-scale));   /* 卡片/分组标题、菜单 */
+
   /* ===== 字族栈（§4.2） ===== */
   --font-ui: "Geist", system-ui, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", Consolas, monospace;

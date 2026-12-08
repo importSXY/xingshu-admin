@@ -5,7 +5,7 @@
  *  - 成功率与调用量来自 /monitor/overview；接入配置来自 /mcp-services/{name}/connection
  *  - 草稿只存在于导入向导的本地流程，后端无草稿态，因此不虚构「草稿」栏
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { serviceApi } from '@/api/service'
@@ -98,16 +98,25 @@ const lanes = computed(() => {
   ].map((l) => ({ ...l, tools: l.rows.reduce((n, r) => n + (r.toolCount || 0), 0) }))
 })
 
-/* ---- 分页 ---- */
-const pageNo = ref(1)
-const pageSize = ref(20)
-const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
-const paged = computed(() => filtered.value.slice((pageNo.value - 1) * pageSize.value, pageNo.value * pageSize.value))
-watch([keyword, status], () => (pageNo.value = 1))
-watch(filtered, (list) => {
-  const max = Math.max(1, Math.ceil(list.length / pageSize.value))
-  if (pageNo.value > max) pageNo.value = max
-})
+/* ---- 分组折叠：目录并入分组后不再分页，靠收起分组控制长度 ---- */
+/** 只记「收起」的分组名：默认全部展开，之后新增的分组也自然是展开态 */
+const collapsedGroups = ref<string[]>([])
+const isOpen = (g: string) => !collapsedGroups.value.includes(g)
+function toggleGroup(g: string) {
+  collapsedGroups.value = isOpen(g)
+    ? [...collapsedGroups.value, g]
+    : collapsedGroups.value.filter((x) => x !== g)
+}
+/** 选中服务时展开它所在分组：看板上点到的服务若落在收起的分组里，会自动展开 */
+function expandGroup(g: string) {
+  if (!isOpen(g)) collapsedGroups.value = collapsedGroups.value.filter((x) => x !== g)
+}
+function collapseAll() {
+  collapsedGroups.value = groupStats.value.map((g) => g.group)
+}
+function expandAll() {
+  collapsedGroups.value = []
+}
 
 /* ---- 加载 ---- */
 async function load() {
@@ -153,6 +162,7 @@ const selectedCandidate = computed(() => {
 
 async function selectSvc(row: ServiceListItem) {
   selected.value = row
+  expandGroup(row.serverGroup || 'default')
   conn.value = null
   connError.value = ''
   candidateIndex.value = 0
@@ -197,18 +207,36 @@ async function copyConfig() {
   }
 }
 
-/* ---- 分组概览 ---- */
+/* ---- 分组 + 组内服务：统计与明细同一份数据，避免两处口径不一致 ---- */
 const groupStats = computed(() => {
-  const map = new Map<string, { group: string; services: number; tools: number; online: number }>()
-  rows.value.forEach((r) => {
+  const map = new Map<
+    string,
+    { group: string; services: number; tools: number; online: number; rows: ServiceListItem[] }
+  >()
+  // 用筛选结果而不是全量：搜索 / 状态筛选后，组内条数与组内明细同时收敛
+  filtered.value.forEach((r) => {
     const g = r.serverGroup || 'default'
-    const cur = map.get(g) ?? { group: g, services: 0, tools: 0, online: 0 }
+    const cur = map.get(g) ?? { group: g, services: 0, tools: 0, online: 0, rows: [] }
     cur.services += 1
     cur.tools += r.toolCount || 0
     if (r.status === 'online') cur.online += 1
+    cur.rows.push(r)
     map.set(g, cur)
   })
   return [...map.values()].sort((a, b) => b.services - a.services)
+})
+
+/** 组内合计：卡底统计条用，和组头一样跟着筛选结果走 */
+const summary = computed(() => {
+  const tools = groupStats.value.reduce((n, g) => n + g.tools, 0)
+  const online = groupStats.value.reduce((n, g) => n + g.online, 0)
+  const services = filtered.value.length
+  return {
+    tools,
+    online,
+    services,
+    rate: services ? Math.round((online / services) * 100) : 0
+  }
 })
 
 /* ---- 生命周期操作（沿用原有确认流） ---- */
@@ -375,38 +403,101 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="grid g13">
-      <!-- 分组概览 -->
-      <div class="card">
+      <!-- 分组 + 组内服务：目录并进分组，点分组头展开 / 折叠 -->
+      <div class="card groups">
         <div class="ch">
           <h2>服务分组</h2>
-          <span class="hint">分组名 = Agent 侧虚拟 Server 名</span>
-          <div class="r"><span>{{ groupStats.length }} 组</span></div>
+          <span class="hint">分组名 = Agent 侧虚拟 Server 名 · 点分组展开服务</span>
+          <div class="r"><span>{{ groupStats.length }} 组 · {{ filtered.length }} 服务</span></div>
         </div>
-        <table>
-          <thead>
-            <tr>
-              <th>分组</th>
-              <th style="text-align: right">服务</th>
-              <th style="text-align: right">工具</th>
-              <th style="text-align: right">已上线</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="g in groupStats" :key="g.group">
-              <td class="sname">{{ g.group }}</td>
-              <td class="num">{{ g.services }}</td>
-              <td class="num">{{ g.tools }}</td>
-              <td class="num">{{ g.online }} / {{ g.services }}</td>
-            </tr>
-            <tr v-if="!groupStats.length">
-              <td colspan="4"><div class="empty">暂无分组</div></td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="sg-list">
+          <div v-for="g in groupStats" :key="g.group" class="sg">
+            <button class="sg-h" type="button" :aria-expanded="isOpen(g.group)" @click="toggleGroup(g.group)">
+              <span class="sg-arrow" :class="{ open: isOpen(g.group) }"></span>
+              <span class="sg-name">{{ g.group }}</span>
+              <span class="sg-meta">
+                <span>{{ g.services }} 服务</span>
+                <span>{{ g.tools }} 工具</span>
+                <span>已上线 {{ g.online }} / {{ g.services }}</span>
+              </span>
+            </button>
+            <div v-show="isOpen(g.group)" class="sg-body">
+              <table>
+                <thead>
+                  <tr>
+                    <th>服务</th>
+                    <th style="width: 40px; text-align: right">工具</th>
+                    <th style="width: 60px; text-align: right" title="近 1 分钟调用量">调用</th>
+                    <th style="width: 66px; text-align: right">成功率</th>
+                    <th style="width: 64px">状态</th>
+                    <th style="width: 148px">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="row in g.rows"
+                    :key="row.name"
+                    class="row-click"
+                    :class="{ 'row-sel': selected?.name === row.name }"
+                    @click="selectSvc(row)"
+                  >
+                    <td>
+                      <div
+                        class="sname sg-svc-name"
+                        :title="row.owner ? '负责人：' + row.owner : ''"
+                      >
+                        {{ row.name }}
+                      </div>
+                      <div class="dim sg-svc-desc" :title="row.description || ''">
+                        {{ row.version ? 'v' + row.version : '--' }} · {{ row.description || '暂无描述' }}
+                      </div>
+                    </td>
+                    <td class="num">{{ row.toolCount }}</td>
+                    <td class="num">
+                      {{ callsOf(row.name) == null ? '--' : formatNumber(callsOf(row.name) as number) }}
+                    </td>
+                    <td class="num" :style="{ color: rateTone(row.name) }">
+                      {{ rateOf(row.name) == null ? '--' : (rateOf(row.name) as number).toFixed(1) + '%' }}
+                    </td>
+                    <td>
+                      <span class="st" :class="row.status === 'online' ? 'ok' : 'dim'">
+                        <i></i>{{ row.status === 'online' ? '已上线' : '未上线' }}
+                      </span>
+                    </td>
+                    <td @click.stop>
+                      <div class="row-act txt">
+                        <button v-perm="'developer'" type="button" @click="goEdit(row)">编辑</button>
+                        <button v-perm="'developer'" type="button" @click="toggleStatus(row)">
+                          {{ row.status === 'online' ? '下线' : '上线' }}
+                        </button>
+                        <button v-perm="'developer'" type="button" @click="onPublish(row)">发布</button>
+                        <button v-perm="'developer'" class="danger" type="button" @click="onDelete(row)">
+                          删除
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div v-if="!groupStats.length" class="empty">
+            {{ loading ? '正在读取 Nacos 服务列表…' : '没有匹配的服务' }}
+          </div>
+        </div>
+        <div class="sg-foot">
+          <span>工具 {{ summary.tools }}</span>
+          <span>在线 {{ summary.online }} / {{ summary.services }}</span>
+          <span>在线率 {{ summary.rate }}%</span>
+          <div class="r">
+            <button class="btn sm" type="button" @click="expandAll">全部展开</button>
+            <button class="btn sm" type="button" @click="collapseAll">全部收起</button>
+          </div>
+        </div>
       </div>
 
-      <!-- 客户端接入 -->
-      <div class="card">
+      <!-- 客户端接入：左卡展开分组后会很长，这块跟着滚动吸顶，始终可见 -->
+      <div class="card side">
         <div class="ch">
           <h2>客户端接入</h2>
           <span class="hint">{{ selected?.name || '选择左侧服务' }}</span>
@@ -461,83 +552,116 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 服务目录 -->
-    <div class="card">
-      <div class="ch pad">
-        <h2>服务目录</h2>
-        <span class="hint">共 {{ filtered.length }} 个服务 · 点击行查看接入</span>
-        <div class="r">
-          <button class="btn" type="button" @click="load">刷新</button>
-        </div>
-      </div>
-      <table>
-        <thead>
-          <tr>
-            <th>服务</th>
-            <th>分组</th>
-            <th>版本</th>
-            <th style="text-align: right">工具</th>
-            <th style="text-align: right">近期调用</th>
-            <th style="text-align: right">成功率</th>
-            <th>状态</th>
-            <th>负责人</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="row in paged"
-            :key="row.name"
-            class="row-click"
-            :class="{ 'row-sel': selected?.name === row.name }"
-            @click="selectSvc(row)"
-          >
-            <td>
-              <div class="sname">{{ row.name }}</div>
-              <div class="dim" style="font-size: 10px">{{ row.description || '—' }}</div>
-            </td>
-            <td class="mono dim">{{ row.serverGroup || 'default' }}</td>
-            <td class="num">{{ row.version ? 'v' + row.version : '--' }}</td>
-            <td class="num">{{ row.toolCount }}</td>
-            <td class="num">{{ callsOf(row.name) == null ? '--' : formatNumber(callsOf(row.name) as number) }}</td>
-            <td class="num" :style="{ color: rateTone(row.name) }">
-              {{ rateOf(row.name) == null ? '--' : (rateOf(row.name) as number).toFixed(1) + '%' }}
-            </td>
-            <td>
-              <span class="st" :class="row.status === 'online' ? 'ok' : 'dim'">{{ row.status === 'online' ? '已上线' : '未上线' }}</span>
-            </td>
-            <td class="dim">{{ row.owner || '—' }}</td>
-            <td @click.stop>
-              <div class="row-act txt">
-                <button v-perm="'developer'" type="button" @click="goEdit(row)">编辑</button>
-                <button v-perm="'developer'" type="button" @click="toggleStatus(row)">
-                  {{ row.status === 'online' ? '下线' : '上线' }}
-                </button>
-                <button v-perm="'developer'" type="button" @click="onPublish(row)">发布</button>
-                <button v-perm="'developer'" class="danger" type="button" @click="onDelete(row)">删除</button>
-              </div>
-            </td>
-          </tr>
-          <tr v-if="loading && !rows.length">
-            <td colspan="9"><div class="empty">正在读取 Nacos 服务列表…</div></td>
-          </tr>
-          <tr v-else-if="!paged.length">
-            <td colspan="9"><div class="empty">没有匹配的服务</div></td>
-          </tr>
-        </tbody>
-      </table>
-      <div class="pager">
-        <span>第 {{ pageNo }} / {{ totalPages }} 页 · 共 {{ filtered.length }} 个</span>
-        <button class="btn sm" type="button" :disabled="pageNo <= 1" @click="pageNo--">上一页</button>
-        <button class="btn sm" type="button" :disabled="pageNo >= totalPages" @click="pageNo++">下一页</button>
-      </div>
-    </div>
   </div>
 </template>
 
 <style scoped>
-/* 服务分组 / 客户端接入同排：两卡等高，避免底边错位、下方留白 */
-.grid.g13 {
+/* 同一行的两张卡必须同高。
+ * 只让卡片按内容高度收口的话，短的那张会在页面下方留出实心空白（左右底边错位，
+ * 看上去像少加载了一块）。这里让左卡通栏高，多出来的高度由卡内列表 + 底部统计条吃掉，
+ * 右卡保持自身高度并吸顶——它比左卡长时就跟着滚动，不会把整行撑成空框。 */
+.console .grid.g13 {
   align-items: stretch;
+}
+.card.groups {
+  display: flex;
+  flex-direction: column;
+}
+.sg-list {
+  flex: 1 1 auto;
+  margin-top: 8px;
+}
+.sg-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 8px 13px;
+  border-top: 1px solid var(--c-soft);
+  color: var(--c-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+.sg-foot .r {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.card.side {
+  position: sticky;
+  top: 0;
+  align-self: start;
+}
+
+/* 分组手风琴。类名统一加 sg- 前缀，这是必要的隔离：
+ * console.scss 里已有 .grp（代码块风格面板：height 62px + 灰底 + 内边距），
+ * 之前直接叫 .grp，分组被压成 62px 高导致内容溢出重叠，同时铺上了代码块灰底。 */
+.sg-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 13px;
+  border: 0;
+  border-top: 1px solid var(--c-soft);
+  background: transparent;
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sg-h:hover {
+  background: var(--c-hover);
+}
+/* 三角箭头用边框画，不依赖字体里的 ▸：旋转 90° 表示展开 */
+.sg-arrow {
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  border-left: 5px solid var(--c-dim);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.15s ease;
+}
+.sg-arrow.open {
+  transform: rotate(90deg);
+}
+.sg-h:hover .sg-arrow {
+  border-left-color: var(--accent);
+}
+.sg-name {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+.sg-meta {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+  color: var(--c-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+/* 组内表格：左栏只有约 600px，列宽固定 + 长文本省略号，
+ * 否则 td 的 nowrap 会把服务描述摊开、把右边的列挤到互相重叠。
+ * 列宽按当前字号实算（不是估的），改字号时同步复核：
+ *   操作 148 = 4 个双字按钮(4×26) + 间距(3×7) + 单元格内边距 18
+ *   成功率 66 = 「100.0%」6 字符等宽(≈44) + 内边距 18
+ * 字号一旦上调，这两列最先生效（内容宽度是硬需求，服列能靠省略号收缩）。 */
+.sg-body table {
+  table-layout: fixed;
+}
+.sg-body td,
+.sg-body th {
+  padding-left: 9px;
+  padding-right: 9px;
+}
+.sg-svc-name,
+.sg-svc-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sg-body .row-act.txt {
+  gap: 7px;
 }
 </style>

@@ -661,9 +661,11 @@ async function remove(row: GatewayInstance) {
       </div>
     </div>
 
-    <div class="grid" style="grid-template-columns: 1fr 1.45fr">
+    <!-- two-col：同排两卡等高。左卡固定 3 步 + 说明，右卡行数由实例数决定，
+         用 start 对齐时右卡会短一截，在页面下方留出缺口。 -->
+    <div class="grid two-col" style="grid-template-columns: 1fr 1.45fr">
       <!-- 生效校验：由在线数 / serviceList 回读情况推导 -->
-      <div class="card">
+      <div class="card col">
         <div class="ch">
           <h2>发布与生效</h2>
           <span class="hint">运行时推导</span>
@@ -715,7 +717,7 @@ async function remove(row: GatewayInstance) {
       </div>
 
       <!-- 实例巡检 -->
-      <div class="card">
+      <div class="card col">
         <div class="ch">
           <h2>实例巡检</h2>
           <span class="hint">连续失败 3 次转 OFFLINE</span>
@@ -763,6 +765,11 @@ async function remove(row: GatewayInstance) {
             </tr>
           </tbody>
         </table>
+        <!-- 收口条：钉在卡片底部，行数少时空白留在表格与这条之间，不堆在卡尾 -->
+        <div class="foot">
+          <span>覆盖 {{ total }} 个实例 · 在线 {{ online }}</span>
+          <span>待生效 {{ pending }}</span>
+        </div>
       </div>
     </div>
 
@@ -864,3 +871,25 @@ async function remove(row: GatewayInstance) {
     </el-dialog>
   </div>
 </template>
+
+<style scoped>
+/* 同排两卡等高：左侧「发布与生效」固定 3 步 + 说明，右侧「实例巡检」行数随实例数变化。
+ * console.scss 里 .grid 是 align-items: start，右侧行数少时会短一截，下方露出页面缺口。
+ * 这里改为 stretch，两卡底边齐平。
+ * 选择器带 .grid 是为了在权重上压过 .console .grid 的 align-items: start——
+ * scoped 样式与全局样式的注入顺序不保证，同级权重会互相覆盖。 */
+.grid.two-col {
+  align-items: stretch;
+}
+.card.col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* 说明条 / 统计条钉在卡片底部：内容不足时空白留在主内容区，
+ * 而不是堆在卡片末尾形成一块没有边界的空洞。 */
+.card.col > .note,
+.card.col > .foot {
+  margin-top: auto;
+}
+</style>
