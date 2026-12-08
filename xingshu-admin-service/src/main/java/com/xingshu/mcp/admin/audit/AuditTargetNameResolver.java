@@ -149,7 +149,7 @@ public class AuditTargetNameResolver {
             return Map.of();
         }
         Map<Long, String> map = new HashMap<>();
-        // 姓名为空（SSO 未同步）时回退邮箱
+        // 姓名为空时回退邮箱
         userMapper.selectBatchIds(ids).forEach(u ->
                 map.put(u.getId(), StringUtils.hasText(u.getName()) ? u.getName() : u.getEmail()));
         return map;

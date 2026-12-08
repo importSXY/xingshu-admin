@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 账号密码登录（AUTH_MODE=local）
- * sso 模式自动跳转授权页，none 模式直接进入控制台，均不展示表单。
+ * none 模式直接进入控制台，不展示表单。
  */
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -9,7 +9,7 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Lock, Moon, Sunny, User } from '@/components/icons'
 import { useAuthStore } from '@/stores/auth'
 import { useTheme } from '@/composables/theme'
-import { consumeRedirectTarget, redirectToSso } from '@/utils/sso'
+import { consumeRedirectTarget } from '@/utils/auth'
 import BrandMark from '@/components/BrandMark.vue'
 
 const router = useRouter()
@@ -34,10 +34,6 @@ onMounted(async () => {
   } catch {
     ElMessage.error('无法获取登录方式，请确认管理服务已启动')
     checking.value = false
-    return
-  }
-  if (auth.mode === 'sso') {
-    await redirectToSso()
     return
   }
   if (auth.mode === 'none') {

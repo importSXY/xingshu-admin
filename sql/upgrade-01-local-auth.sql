@@ -6,8 +6,8 @@
 -- =============================================================
 
 ALTER TABLE `users`
-    ADD COLUMN `username` VARCHAR(64) DEFAULT NULL COMMENT '本地登录名（local 模式），SSO 用户为空' AFTER `email`,
-    ADD COLUMN `password_hash` VARCHAR(100) DEFAULT NULL COMMENT '本地密码（BCrypt），SSO 用户为空' AFTER `username`;
+    ADD COLUMN `username` VARCHAR(64) DEFAULT NULL COMMENT '本地登录名' AFTER `email`,
+    ADD COLUMN `password_hash` VARCHAR(100) DEFAULT NULL COMMENT '本地密码（BCrypt）' AFTER `username`;
 
 ALTER TABLE `users`
     ADD UNIQUE KEY `uk_users_username` (`username`);

@@ -13,16 +13,14 @@ CREATE DATABASE IF NOT EXISTS `xingshu`
 USE `xingshu`;
 
 -- -------------------------------------------------------------
--- 用户表：SSO 首次登录按 email 自动建档；local 模式由引导管理员/管理员创建
+-- 用户表：由引导管理员或管理员创建，密码 BCrypt 存储
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `users` (
     `id`            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `email`         VARCHAR(128) NOT NULL COMMENT '邮箱（唯一标识，SSO 建档键）',
-    `username`      VARCHAR(64)  DEFAULT NULL COMMENT '本地登录名（local 模式），SSO 用户为空',
-    `password_hash` VARCHAR(100) DEFAULT NULL COMMENT '本地密码（BCrypt），SSO 用户为空',
-    `empl_id`       VARCHAR(64)  DEFAULT NULL COMMENT '员工 ID',
+    `email`         VARCHAR(128) NOT NULL COMMENT '邮箱',
+    `username`      VARCHAR(64)  DEFAULT NULL COMMENT '登录名',
+    `password_hash` VARCHAR(100) DEFAULT NULL COMMENT '密码哈希（BCrypt）',
     `name`          VARCHAR(64)  DEFAULT NULL COMMENT '姓名',
-    `department`    VARCHAR(128) DEFAULT NULL COMMENT '部门',
     `status`        VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE' COMMENT '状态：ACTIVE/DISABLED',
     `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '建档时间',
     `last_login_at` DATETIME     DEFAULT NULL COMMENT '最近登录时间',

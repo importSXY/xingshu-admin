@@ -98,7 +98,7 @@ flowchart TB
 ```
 src/main/java/com/xingshu/mcp/admin/
 ├── common/       统一响应 Result、错误码 ErrorCode、异常、AES 加解密、CORS、分页、脱敏
-├── auth/         认证 SPI（local/sso/none）、JWT 签发/校验/黑名单、Spring Security RBAC
+├── auth/         认证 SPI（local/none）、JWT 签发/校验/黑名单、Spring Security RBAC
 ├── spi/          外部依赖扩展点：McpRegistry / ServiceListStore / ApiDocSource
 ├── audit/        @Audited 注解 + AOP 切面 + 审计查询服务
 ├── nacos/        Nacos 3 控制台 API 封装（McpRegistry 实现）、服务清单发布（ServiceListStore 实现）
@@ -151,21 +151,19 @@ sequenceDiagram
 
 ## 认证与授权
 
-由 `AUTH_MODE` 切换，三种模式共用同一套 JWT 会话与 RBAC，业务代码无需改动：
+由 `AUTH_MODE` 切换，两种模式共用同一套 JWT 会话与 RBAC，业务代码无需改动：
 
 | 模式 | 说明 | 适用场景 |
 |---|---|---|
 | `local`（默认） | 平台账号密码登录，BCrypt 存储 | 开箱即用、私有化部署 |
-| `sso` | 外部 OAuth2.0 授权码模式，首次登录按邮箱建档 | 已有统一认证的企业 |
 | `none` | 关闭认证，全部请求以匿名管理员执行 | 仅本地体验 / 内网演示 |
 
 ```mermaid
 flowchart LR
     A["POST /auth/login"] --> B{"AUTH_MODE"}
     B -->|local| C["LocalAuthProvider<br/>BCrypt 校验"]
-    B -->|sso| D["SsoAuthProvider<br/>→ SsoClient"]
     B -->|none| E["NoneAuthProvider<br/>匿名管理员"]
-    C & D & E --> F["JwtTokenProvider 签发"]
+    C & E --> F["JwtTokenProvider 签发"]
     F --> G["后续请求携带 Bearer token"]
 ```
 
@@ -295,11 +293,10 @@ flowchart LR
 | `MYSQL_HOST` / `MYSQL_PORT` | 否 | MySQL 地址 | `localhost` / `3306` |
 | `MYSQL_DATABASE` | 否 | 数据库名 | `xingshu` |
 | `MYSQL_USER` / `MYSQL_PASSWORD` | 否 | MySQL 账号 | `root` / `root` |
-| `AUTH_MODE` | 否 | `local` / `sso` / `none` | `local` |
+| `AUTH_MODE` | 否 | `local` / `none` | `local` |
 | `BOOTSTRAP_ADMIN_USERNAME` / `_PASSWORD` | 否 | 引导管理员（仅 `local`） | `admin` / `admin123456` |
 | `CORS_ALLOWED_ORIGINS` | 否 | 允许的前端来源 | `http://localhost:5173` |
 | `DB_TYPE` | 否 | MyBatis-Plus `DbType` 枚举名 | `MYSQL` |
-| `SSO_APP_ID` / `SSO_CLIENT_SECRET` | 仅 `sso` | SSO 应用参数 | 空 |
 | `JWT_SECRET` | 是（生产） | HS256 密钥，**≥32 字节强随机** | dev 占位值 |
 | `NACOS_SERVER_ADDR` | 否 | 控制台地址；留空即视为未配置 | `http://localhost:8848` |
 | `NACOS_USER` / `NACOS_PASSWORD` | 是 | Nacos 控制台账号 | `nacos` / `nacos` |
@@ -358,7 +355,7 @@ GET http://localhost:8081/api/v1/health
 
 | 段 | 含义 |
 |---|---|
-| `1001~1008` | 认证 / 权限（未登录、SSO 失效、禁用、密码错误、模式不支持、原密码错误等） |
+| `1001~1008` | 认证 / 权限（未登录、无权限、账号禁用、密码错误、模式不支持、原密码错误等） |
 | `2000~2020` | Nacos 交互（鉴权、未找到、超时、清单发布失败、注册中心未配置） |
 | `3000~3010` | YApi（交互失败、token 失效、项目未配置、文档源未配置） |
 | `4000~4003` | 校验（参数、模版、工具名、草稿状态） |
@@ -371,7 +368,7 @@ GET http://localhost:8081/api/v1/health
 
 | 模块 | 方法与路径 | 权限 |
 |---|---|---|
-| 认证 | `GET /api/v1/health`、`GET /api/v1/auth/config`、`POST /api/v1/auth/login`、`POST /api/v1/auth/sso/callback`、`GET /api/v1/auth/sso-config` | 白名单 |
+| 认证 | `GET /api/v1/health`、`GET /api/v1/auth/config`、`POST /api/v1/auth/login` | 白名单 |
 | 认证 | `GET /api/v1/auth/me`、`POST /api/v1/auth/logout`、`POST /api/v1/auth/password` | 登录 |
 | 能力探测 | `GET /api/v1/capabilities` | 登录 |
 | MCP 服务 | `GET/POST /api/v1/mcp-services`、`GET/PUT/DELETE /api/v1/mcp-services/{name}` | 读:登录 / 写:developer+ |

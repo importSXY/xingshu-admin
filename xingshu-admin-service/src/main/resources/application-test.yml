@@ -14,10 +14,6 @@ spring:
     password: ${MYSQL_PASSWORD:root}
 
 xingshu:
-  sso:
-    base-url: ${SSO_BASE_URL:}
-    appid: ${SSO_APP_ID:}
-    client-secret: ${SSO_CLIENT_SECRET:}
   nacos:
     console-base-url: ${NACOS_SERVER_ADDR:http://localhost:8848}
     console-api-url: ${NACOS_CONSOLE_API_URL:}

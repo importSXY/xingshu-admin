@@ -26,19 +26,10 @@ export interface UserInfo {
   id: number
   email: string
   name: string
-  emplId?: string
-  department?: string
   role?: RoleCode
   roles?: RoleCode[]
   status?: string
   lastLoginAt?: string
-}
-
-export interface SsoConfig {
-  ssoUrl: string
-  appid: string
-  /** 环境标识：TEST / PROD（后端正在补） */
-  envTag?: 'TEST' | 'PROD'
 }
 
 export interface LoginResult {

@@ -1,10 +1,10 @@
 /**
- * axios 封装（§2：Bearer 注入、401 重跳 SSO、403 提示无权限；统一响应包 {code,message,data} 解包）
+ * axios 封装（§2：Bearer 注入、401 重跳登录页、403 提示无权限；统一响应包 {code,message,data} 解包）
  */
 import axios, { type AxiosError, type AxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import type { ApiResponse } from '@/types'
-import { getToken, clearToken, fetchAuthConfig, redirectToLogin } from '@/utils/sso'
+import { getToken, clearToken, fetchAuthConfig, redirectToLogin } from '@/utils/auth'
 import { API_BASE } from '@/config'
 
 const http = axios.create({
@@ -21,7 +21,7 @@ http.interceptors.request.use((config) => {
   return config
 })
 
-// ---- 响应：解包统一响应包；401 → 重新跳 SSO；403 → 提示无权限 ----
+// ---- 响应：解包统一响应包；401 → 跳登录页；403 → 提示无权限 ----
 http.interceptors.response.use(
   (resp) => {
     const body = resp.data as ApiResponse
@@ -55,7 +55,7 @@ http.interceptors.response.use(
         ElMessage.error('服务端已关闭认证，但请求被拒绝，请检查 AUTH_MODE 配置')
         return Promise.reject(error)
       }
-      ElMessage.warning(mode === 'sso' ? '登录已过期，正在跳转到统一登录…' : '登录已过期，请重新登录')
+      ElMessage.warning('登录已过期，请重新登录')
       await redirectToLogin(location.pathname + location.search)
       return new Promise(() => {})
     }

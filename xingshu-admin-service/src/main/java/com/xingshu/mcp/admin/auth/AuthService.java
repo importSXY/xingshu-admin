@@ -3,6 +3,7 @@ package com.xingshu.mcp.admin.auth;
 import com.xingshu.mcp.admin.auth.dto.AuthConfigResponse;
 import com.xingshu.mcp.admin.auth.dto.LoginResponse;
 import com.xingshu.mcp.admin.auth.dto.MeResponse;
+import com.xingshu.mcp.admin.common.AppProperties;
 import com.xingshu.mcp.admin.common.BizException;
 import com.xingshu.mcp.admin.common.ErrorCode;
 import com.xingshu.mcp.admin.system.entity.User;
@@ -18,7 +19,7 @@ import java.util.Locale;
 /**
  * 认证门面：按 xingshu.auth.mode 路由到对应 {@link AuthProvider}，并对外提供会话相关能力。
  *
- * <p>会话票据统一为平台 JWT（HS256），与认证方式解耦：切换 LOCAL / SSO 不影响下游鉴权逻辑。
+ * <p>会话票据统一为平台 JWT（HS256），与认证方式解耦：切换 LOCAL / NONE 不影响下游鉴权逻辑。
  */
 @Slf4j
 @Service
@@ -27,33 +28,23 @@ public class AuthService {
 
     private final List<AuthProvider> providers;
     private final AuthProperties authProperties;
-    private final SsoProperties ssoProperties;
+    private final AppProperties appProperties;
     private final UserMapper userMapper;
     private final UserRoleService userRoleService;
     private final JwtTokenProvider tokenProvider;
     private final JwtTokenBlacklist blacklist;
 
-    /** 登录方式下发（免登白名单）：前端据此渲染登录页或跳转 SSO。 */
+    /** 登录方式下发（免登白名单）：前端据此渲染登录页。 */
     public AuthConfigResponse config() {
-        AuthMode mode = authProperties.getMode();
-        AuthProvider provider = activeProvider();
         AuthConfigResponse response = new AuthConfigResponse();
-        response.setMode(mode.name().toLowerCase(Locale.ROOT));
-        response.setEnvTag(ssoProperties.getEnvTag());
-        response.setPasswordLogin(provider.supportsPasswordLogin());
-        if (mode == AuthMode.SSO) {
-            response.setSsoUrl(ssoProperties.getBaseUrl());
-            response.setAppid(ssoProperties.getAppid());
-        }
+        response.setMode(authProperties.getMode().name().toLowerCase(Locale.ROOT));
+        response.setEnvTag(appProperties.getEnvTag());
+        response.setPasswordLogin(activeProvider().supportsPasswordLogin());
         return response;
     }
 
     public LoginResponse login(String username, String password) {
         return activeProvider().login(username, password);
-    }
-
-    public LoginResponse ssoCallback(String code) {
-        return activeProvider().loginByCode(code);
     }
 
     public void changePassword(Long userId, String oldPassword, String newPassword) {

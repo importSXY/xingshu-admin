@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { authApi } from '@/api/auth'
 import type { LoginResult, RoleCode, UserInfo } from '@/types'
-import { clearToken, getToken, setToken, type AuthMode } from '@/utils/sso'
+import { clearToken, getToken, setToken, type AuthMode } from '@/utils/auth'
 
 /** 角色层级：admin > developer > viewer */
 const ROLE_LEVEL: Record<RoleCode, number> = { admin: 3, developer: 2, viewer: 1 }
@@ -37,11 +37,6 @@ export const useAuthStore = defineStore('auth', () => {
   /** 账号密码登录（local 模式） */
   async function loginByPassword(username: string, password: string) {
     applyLogin(await authApi.login(username, password))
-  }
-
-  /** 授权码换平台 JWT（sso 模式） */
-  async function loginByCode(code: string) {
-    applyLogin(await authApi.ssoCallback(code))
   }
 
   /** 恢复会话：拉取当前用户 */
@@ -88,7 +83,6 @@ export const useAuthStore = defineStore('auth', () => {
     isLoggedIn,
     hasRole,
     loginByPassword,
-    loginByCode,
     fetchMe,
     ensureConfig,
     changePassword,

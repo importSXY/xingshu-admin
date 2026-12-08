@@ -42,8 +42,6 @@ public class UserService {
             item.id = u.getId();
             item.email = u.getEmail();
             item.name = u.getName();
-            item.emplId = u.getEmplId();
-            item.department = u.getDepartment();
             item.status = u.getStatus();
             item.lastLoginAt = u.getLastLoginAt() == null ? null : u.getLastLoginAt().toString();
             item.roles = roleMap.getOrDefault(u.getId(), List.of());
@@ -60,7 +58,7 @@ public class UserService {
         userRoleService.setUserRoles(userId, roleCodes);
     }
 
-    /** admin 新建本地账号（local 模式使用；SSO 模式下账号由登录自动建档）。 */
+    /** admin 新建本地账号。 */
     @Audited(action = "user.create", targetType = "user")
     @Transactional(rollbackFor = Exception.class)
     public Long createUser(String username, String name, String email, String password, List<String> roleCodes) {
@@ -108,8 +106,6 @@ public class UserService {
         public Long id;
         public String email;
         public String name;
-        public String emplId;
-        public String department;
         public String status;
         public String lastLoginAt;
         public List<String> roles;

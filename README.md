@@ -360,12 +360,11 @@ Nacos 3 官方镜像的强制参数（`NACOS_AUTH_TOKEN` / `NACOS_AUTH_IDENTITY_
 
 | 变量 | 说明 | 默认 |
 |---|---|---|
-| `AUTH_MODE` | `local` / `sso` / `none` | `local` |
+| `AUTH_MODE` | `local` / `none` | `local` |
 | `BOOTSTRAP_ADMIN_ENABLED` | 首次启动创建引导管理员 | `true` |
 | `BOOTSTRAP_ADMIN_USERNAME` / `_PASSWORD` / `_EMAIL` / `_NAME` | 引导管理员信息 | `admin` / `admin123456` |
-| `SSO_BASE_URL` / `SSO_APP_ID` / `SSO_CLIENT_SECRET` | 仅 `sso` 模式需要 | 空 |
 | `JWT_SECRET` | HS256 密钥，**≥32 字节强随机** | dev 占位值 |
-| `ENV_TAG` | 顶栏环境徽章 | `TEST` |
+| `ENV_TAG` | 顶栏环境徽章（`xingshu.app.env-tag`） | `TEST` |
 
 ### 外部依赖
 
@@ -407,10 +406,9 @@ flowchart LR
     S2 --> R["Result 包装返回"]
 ```
 
-**三种认证模式共用同一套 JWT 会话与 RBAC**，切换模式不需要改业务代码：
+**两种认证模式共用同一套 JWT 会话与 RBAC**，切换模式不需要改业务代码：
 
-- `local`：账号密码 + BCrypt，开箱即用；
-- `sso`：外部 OAuth2.0 授权码模式，首次登录按邮箱建档；
+- `local`：账号密码 + BCrypt，管理员开号，开箱即用；
 - `none`：关闭认证，全部请求以匿名管理员执行 —— **仅限本地体验，禁止生产**。
 
 新增认证方式：实现 `AuthProvider` 接口注册为 Bean，`AuthService` 按 `mode()` 路由。
@@ -526,7 +524,7 @@ erDiagram
 
 | 模块 | 前缀 | 典型端点 |
 |---|---|---|
-| 认证 | `/api/v1` | `health`、`auth/config`、`auth/login`、`auth/me`、`auth/logout`、`auth/password`、`auth/sso/callback` |
+| 认证 | `/api/v1` | `health`、`auth/config`、`auth/login`、`auth/me`、`auth/logout`、`auth/password` |
 | 能力探测 | `/api/v1/capabilities` | 返回各 SPI 实现的 `{id, available, reason}` |
 | MCP 服务 | `/api/v1/mcp-services` | CRUD、`{name}/publish`、`/online`、`/offline` |
 | 工具 | `/api/v1/mcp-services/{name}/tools` | CRUD、`.../toggle` |

@@ -5,8 +5,6 @@ import com.xingshu.mcp.admin.auth.dto.ChangePasswordRequest;
 import com.xingshu.mcp.admin.auth.dto.LoginRequest;
 import com.xingshu.mcp.admin.auth.dto.LoginResponse;
 import com.xingshu.mcp.admin.auth.dto.MeResponse;
-import com.xingshu.mcp.admin.auth.dto.SsoCallbackRequest;
-import com.xingshu.mcp.admin.auth.dto.SsoConfigResponse;
 import com.xingshu.mcp.admin.common.Result;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -22,7 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 认证端点（03 篇 §2）：登录方式下发、账号密码登录、SSO 回调、会话与登出。
+ * 认证端点（03 篇 §2）：登录方式下发、账号密码登录、会话与登出。
  *
  * <p>认证方式由 xingshu.auth.mode 决定，前端通过 GET /auth/config 获知当前方式。
  */
@@ -32,7 +30,6 @@ import java.util.Map;
 public class AuthController {
 
     private final AuthService authService;
-    private final SsoProperties ssoProperties;
 
     /** 免登白名单：健康检查。 */
     @GetMapping("/health")
@@ -43,7 +40,7 @@ public class AuthController {
         return Result.ok(data);
     }
 
-    /** 免登白名单：登录方式下发（mode / envTag / ssoUrl+appid，secret 永不下发）。 */
+    /** 免登白名单：登录方式下发（mode / passwordLogin / envTag）。 */
     @GetMapping("/auth/config")
     public Result<AuthConfigResponse> config() {
         return Result.ok(authService.config());
@@ -53,19 +50,6 @@ public class AuthController {
     @PostMapping("/auth/login")
     public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         return Result.ok(authService.login(request.getUsername(), request.getPassword()));
-    }
-
-    /** 免登白名单：前端路由 /sso/callback 拿到 code 后换取平台 token（仅 sso 模式）。 */
-    @PostMapping("/auth/sso/callback")
-    public Result<LoginResponse> ssoCallback(@Valid @RequestBody SsoCallbackRequest request) {
-        return Result.ok(authService.ssoCallback(request.getCode()));
-    }
-
-    /** 免登白名单：只读下发 ssoUrl + appid + envTag，secret 永不下发。 */
-    @GetMapping("/auth/sso-config")
-    public Result<SsoConfigResponse> ssoConfig() {
-        return Result.ok(new SsoConfigResponse(ssoProperties.getBaseUrl(), ssoProperties.getAppid(),
-                ssoProperties.getEnvTag()));
     }
 
     /** 当前会话：{ user, roles }（前端路由守卫依赖角色）。 */

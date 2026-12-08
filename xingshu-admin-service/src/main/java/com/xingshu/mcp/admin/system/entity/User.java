@@ -8,7 +8,7 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 平台用户（SSO 自动建档）。
+ * 平台用户（本地账号体系）。
  */
 @Data
 @TableName("users")
@@ -17,20 +17,16 @@ public class User {
     @TableId(type = IdType.AUTO)
     private Long id;
 
-    /** SSO 唯一标识 / 本地登录邮箱 */
+    /** 邮箱 */
     private String email;
 
-    /** 本地登录名（local 模式），SSO 用户为空 */
+    /** 登录名 */
     private String username;
 
-    /** 本地登录密码（BCrypt），SSO 用户为空；永不对外下发 */
+    /** BCrypt 密码哈希；永不对外下发 */
     private String passwordHash;
 
-    private String emplId;
-
     private String name;
-
-    private String department;
 
     /** ACTIVE / DISABLED */
     private String status;

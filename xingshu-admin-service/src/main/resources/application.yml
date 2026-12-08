@@ -37,7 +37,11 @@ logging:
     com.xingshu.mcp.admin: info
 
 xingshu:
-  # 认证模式：local（账号密码，开箱即用）/ sso（外部 OAuth2.0）/ none（关闭认证，仅本地体验）
+  # 应用展示配置
+  app:
+    # 顶栏环境徽章：TEST / PROD
+    env-tag: ${ENV_TAG:TEST}
+  # 认证模式：local（平台账号密码，默认）/ none（关闭认证，仅本地体验）
   auth:
     mode: ${AUTH_MODE:local}
     # 引导管理员：local 模式首次启动自动创建，已存在同名账号则跳过
@@ -49,12 +53,6 @@ xingshu:
       password: ${BOOTSTRAP_ADMIN_PASSWORD:}
       email: ${BOOTSTRAP_ADMIN_EMAIL:admin@local}
       display-name: ${BOOTSTRAP_ADMIN_NAME:系统管理员}
-  # 认证服务（OAuth2.0 授权码模式，仅 AUTH_MODE=sso 时需要）；留空则 SSO 登录不可用
-  sso:
-    base-url: ${SSO_BASE_URL:}                # 例：https://sso.example.com
-    appid: ${SSO_APP_ID:}
-    client-secret: ${SSO_CLIENT_SECRET:}
-    env-tag: ${ENV_TAG:TEST}                  # 顶栏环境徽章：TEST/PROD
   # 平台自有会话 JWT（HS256）
   jwt:
     # HS256 要求 >=32 字节。基础配置不提供默认值：

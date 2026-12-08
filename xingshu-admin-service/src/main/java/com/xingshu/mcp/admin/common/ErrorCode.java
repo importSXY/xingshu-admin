@@ -11,9 +11,7 @@ public enum ErrorCode {
 
     // ---- 1xxx 认证 / 权限 ----
     UNAUTHORIZED(1001, "未登录或会话已过期"),
-    SSO_CODE_INVALID(1002, "SSO 授权码无效或已过期"),
     FORBIDDEN(1003, "无权限执行该操作"),
-    SSO_UPSTREAM_ERROR(1004, "SSO 服务调用失败"),
     USER_DISABLED(1005, "账号已被禁用"),
     LOGIN_FAILED(1006, "用户名或密码错误"),
     AUTH_MODE_UNSUPPORTED(1007, "当前认证模式不支持该操作"),

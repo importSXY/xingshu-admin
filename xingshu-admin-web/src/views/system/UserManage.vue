@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 用户管理（§3.6 / §8：GET /users · POST /users · PUT /users/{id}/roles）
- * local 模式支持管理员开号与重置密码；SSO 模式账号由首次登录自动建档。
+ * local 模式支持管理员开号与重置密码。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
@@ -25,7 +25,7 @@ const ROLE_LIST = Object.keys(ROLE_LABEL) as RoleCode[]
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   if (!kw) return rows.value
-  return rows.value.filter((u) => `${u.name} ${u.email} ${u.department ?? ''}`.toLowerCase().includes(kw))
+  return rows.value.filter((u) => `${u.name} ${u.email}`.toLowerCase().includes(kw))
 })
 
 const adminCount = computed(() => rows.value.filter((u) => primaryRole(u) === 'admin').length)
@@ -177,10 +177,10 @@ async function resetPassword(row: UserInfo) {
     <div class="head">
       <div>
         <h1>用户管理</h1>
-        <div class="sub">首次 SSO 登录自动建档（默认只读）；本地账号模式可由管理员开号，此处调整角色</div>
+        <div class="sub">本地账号由管理员开号，此处可调整角色</div>
       </div>
       <div class="acts">
-        <input v-model="keyword" class="inp" placeholder="搜索姓名 / 邮箱 / 部门" style="width: 200px" />
+        <input v-model="keyword" class="inp" placeholder="搜索姓名 / 邮箱" style="width: 200px" />
         <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '刷新' }}</button>
         <button v-if="isLocal" v-perm="'admin'" class="btn pri" type="button" @click="openCreate">新建用户</button>
       </div>
@@ -197,7 +197,7 @@ async function resetPassword(row: UserInfo) {
       <div class="metric">
         <div class="lb">用户<span>全部</span></div>
         <div class="val">{{ rows.length }}<small>人</small></div>
-        <div class="ft">{{ auth.mode === 'local' ? '本地账号模式' : 'SSO 自动建档' }}</div>
+        <div class="ft">本地账号模式</div>
       </div>
       <div class="metric">
         <div class="lb">管理员<span>admin</span></div>
@@ -225,7 +225,6 @@ async function resetPassword(row: UserInfo) {
           <tr>
             <th>姓名</th>
             <th>邮箱</th>
-            <th>部门</th>
             <th>角色</th>
             <th>状态</th>
             <th>最近登录</th>
@@ -236,7 +235,6 @@ async function resetPassword(row: UserInfo) {
           <tr v-for="row in paged" :key="row.id">
             <td class="sname">{{ display(row.name) }}</td>
             <td class="mono dim">{{ row.email }}</td>
-            <td class="dim">{{ display(row.department) }}</td>
             <td>
               <select
                 v-perm="'admin'"
@@ -261,12 +259,12 @@ async function resetPassword(row: UserInfo) {
             </td>
           </tr>
           <tr v-if="loading && !rows.length">
-            <td :colspan="isLocal ? 7 : 6"><div class="empty">正在读取用户列表…</div></td>
+            <td :colspan="isLocal ? 6 : 5"><div class="empty">正在读取用户列表…</div></td>
           </tr>
           <tr v-else-if="!paged.length">
-            <td :colspan="isLocal ? 7 : 6">
+            <td :colspan="isLocal ? 6 : 5">
               <div class="empty">
-                {{ loadError ? '读取失败' : '暂无用户 · SSO 模式用户首次登录后自动出现' }}
+                {{ loadError ? '读取失败' : '暂无用户' }}
               </div>
             </td>
           </tr>

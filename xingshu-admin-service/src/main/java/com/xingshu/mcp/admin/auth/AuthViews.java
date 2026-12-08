@@ -35,8 +35,6 @@ final class AuthViews {
         view.setId(user.getId());
         view.setEmail(user.getEmail());
         view.setName(user.getName());
-        view.setEmplId(user.getEmplId());
-        view.setDepartment(user.getDepartment());
         return view;
     }
 

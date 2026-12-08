@@ -25,11 +25,6 @@ public interface AuthProvider {
         throw new BizException(ErrorCode.AUTH_MODE_UNSUPPORTED);
     }
 
-    /** 授权码登录（SSO / OIDC 类）。 */
-    default LoginResponse loginByCode(String code) {
-        throw new BizException(ErrorCode.AUTH_MODE_UNSUPPORTED);
-    }
-
     /** 修改密码（仅本地账号密码模式支持）。 */
     default void changePassword(Long userId, String oldPassword, String newPassword) {
         throw new BizException(ErrorCode.AUTH_MODE_UNSUPPORTED);

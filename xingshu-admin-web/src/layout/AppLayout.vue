@@ -27,7 +27,6 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useTheme } from '@/composables/theme'
-import { fetchAuthConfig, markLoggedOut } from '@/utils/sso'
 import BrandMark from '@/components/BrandMark.vue'
 import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
 
@@ -152,16 +151,8 @@ onMounted(() => {
 const pwdVisible = ref(false)
 
 async function onLogout() {
-  const mode = auth.mode
   await auth.logout()
-  if (mode === 'sso') {
-    markLoggedOut()
-    const cfg = await fetchAuthConfig()
-    const back = encodeURIComponent(`${location.origin}/sso/callback`)
-    location.href = `${cfg.ssoUrl}/logout?service=${back}`
-    return
-  }
-  if (mode === 'none') {
+  if (auth.mode === 'none') {
     location.reload()
     return
   }
@@ -244,7 +235,6 @@ const initials = computed(() => {
           </button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item disabled>{{ auth.user?.department || '--' }}</el-dropdown-item>
               <el-dropdown-item disabled>角色：{{ auth.roles.join(', ') || '--' }}</el-dropdown-item>
               <el-dropdown-item v-if="auth.mode === 'local'" divided @click="pwdVisible = true">修改密码</el-dropdown-item>
               <el-dropdown-item :divided="auth.mode !== 'local'" @click="onLogout">退出登录</el-dropdown-item>

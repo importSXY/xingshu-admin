@@ -50,9 +50,7 @@ public class SecurityConfig {
             http.authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/v1/health",
                             "/api/v1/auth/config",
-                            "/api/v1/auth/login",
-                            "/api/v1/auth/sso/callback",
-                            "/api/v1/auth/sso-config").permitAll()
+                            "/api/v1/auth/login").permitAll()
                     .anyRequest().authenticated());
         }
 

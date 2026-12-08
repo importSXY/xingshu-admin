@@ -50,7 +50,6 @@ pnpm preview     # 本地预览构建产物
 ```mermaid
 flowchart TB
     LOGIN["/login<br/>本地账号登录"]
-    SSO["/sso/callback<br/>SSO 回调"]
     LAYOUT["AppLayout<br/>侧栏 + 顶栏"]
 
     subgraph watch["观测"]
@@ -78,7 +77,6 @@ flowchart TB
     end
 
     LOGIN --> LAYOUT
-    SSO --> LAYOUT
     LAYOUT --> DASH & SL & TL & YI & DBG & USR & INST & AUD
     SL --> SE & SD
     SD --> TE
@@ -92,7 +90,6 @@ flowchart TB
 | 路由 | 页面 | 角色限制 |
 |---|---|---|
 | `/login` | 登录 | 公开 |
-| `/sso/callback` | SSO 回调 | 公开 |
 | `/monitor` | 仪表盘（默认首页） | 登录 |
 | `/monitor/service/:name` | 服务指标 | 登录 |
 | `/service` | 服务列表 | 登录 |
@@ -157,7 +154,7 @@ src/
 ├── stores/       auth（用户/角色/token/config）+ app（实例缓存/侧栏状态）
 ├── styles/       tokens.css（设计 token）、element.scss（EP 变量映射）、global.scss
 ├── types/        全局类型定义
-├── utils/        template-lint.ts（模版预检）、format / chart / monaco / sso
+├── utils/        template-lint.ts（模版预检）、format / chart / monaco / auth
 └── views/        login / service / tool / yapi / debug / monitor / system
 ```
 
@@ -221,7 +218,7 @@ flowchart TD
     C --> D{"mode === 'none'?"}
     D -->|是| G["放行"]
     D -->|否| E{"有 token?"}
-    E -->|否| F["按模式跳登录页 / SSO<br/>记录回跳目标"]
+    E -->|否| F["跳登录页<br/>记录回跳目标"]
     E -->|是| H{"用户信息已恢复?"}
     H -->|否| I["拉取 /auth/me"]
     H -->|是| J{"meta.roles 满足?"}
@@ -270,7 +267,7 @@ flowchart TD
   | `VITE_BASE` | `/` | 部署在子目录时设置，如 `/mcp-admin/` |
   | `VITE_PROXY_TARGET` | `http://localhost:8081` | 开发代理目标 |
 
-- **SSO 模式**：无 token 时自动跳 `{ssoUrl}/oauth2.0/authorize`，回调路径 `/sso/callback`。
+- **none 模式**：后端关闭认证，前端直接进入控制台。
 - **本地绕过登录**（仅调试用）：
 
   ```js

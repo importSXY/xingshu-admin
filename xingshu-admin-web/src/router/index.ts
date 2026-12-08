@@ -1,11 +1,11 @@
 /**
  * 路由 + 守卫（§2）：
- *  - 无 token → 跳 SSO（redirect_uri 回 /sso/callback），登录后回跳原目标页
+ *  - 无 token → 跳登录页，登录后回跳原目标页
  *  - meta.roles 角色双控（与 v-perm 指令配合）
  */
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { getToken, redirectToLogin } from '@/utils/sso'
+import { getToken, redirectToLogin } from '@/utils/auth'
 import { APP_BASE } from '@/config'
 
 const routes: RouteRecordRaw[] = [
@@ -14,12 +14,6 @@ const routes: RouteRecordRaw[] = [
     name: 'Login',
     component: () => import('@/views/login/Login.vue'),
     meta: { public: true, title: '登录' }
-  },
-  {
-    path: '/sso/callback',
-    name: 'SsoCallback',
-    component: () => import('@/views/login/SsoCallback.vue'),
-    meta: { public: true, title: '登录中' }
   },
   {
     path: '/',
@@ -149,7 +143,7 @@ router.beforeEach(async (to) => {
     }
   }
 
-  // 无 token → 按模式跳登录页或 SSO，登录后回跳原目标页
+  // 无 token → 跳登录页，登录后回跳原目标页
   if (auth.mode !== 'none' && !getToken()) {
     await redirectToLogin(to.fullPath)
     return false
