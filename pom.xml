@@ -16,6 +16,29 @@
     <version>1.0.0</version>
     <name>xingshu-admin</name>
     <description>MCP 网关管理平台后端（封装 Nacos 3 MCP Registry / YApi 导入 / 在线调试 / 实时监控）</description>
+    <url>https://github.com/importSXY/xingshu-admin</url>
+
+    <licenses>
+        <license>
+            <name>Apache License, Version 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
+    <developers>
+        <developer>
+            <id>xingshu</id>
+            <name>The Xingshu Authors</name>
+            <url>https://github.com/importSXY</url>
+        </developer>
+    </developers>
+
+    <scm>
+        <connection>scm:git:https://github.com/importSXY/xingshu-admin.git</connection>
+        <developerConnection>scm:git:ssh://git@github.com:importSXY/xingshu-admin.git</developerConnection>
+        <url>https://github.com/importSXY/xingshu-admin</url>
+    </scm>
 
     <properties>
         <java.version>17</java.version>

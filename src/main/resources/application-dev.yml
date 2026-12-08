@@ -23,7 +23,7 @@ xingshu:
   yapi:
     aes-key: ${YAPI_AES_KEY:dev-only-insecure-yapi-aes-key}
   nacos:
-    username: ${NACOS_USER:nacos}
+    username: ${NACOS_USERNAME:nacos}
     password: ${NACOS_PASSWORD:nacos}
 
 logging:

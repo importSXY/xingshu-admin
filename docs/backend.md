@@ -299,7 +299,7 @@ flowchart LR
 | `DB_TYPE` | 否 | MyBatis-Plus `DbType` 枚举名 | `MYSQL` |
 | `JWT_SECRET` | 是（生产） | HS256 密钥，**≥32 字节强随机** | dev 占位值 |
 | `NACOS_SERVER_ADDR` | 否 | 控制台地址；留空即视为未配置 | `http://localhost:8848` |
-| `NACOS_USER` / `NACOS_PASSWORD` | 是 | Nacos 控制台账号 | `nacos` / `nacos` |
+| `NACOS_USERNAME` / `NACOS_PASSWORD` | 是 | Nacos 控制台账号 | `nacos` / `nacos` |
 | `GATEWAY_INTERNAL_TOKEN` | 是 | 访问网关 `/internal/**` 的令牌 | `dev-internal-token` |
 | `YAPI_AES_KEY` | 是 | 来源凭证的 AES-256 加密口令 | dev 占位值 |
 
@@ -328,7 +328,7 @@ mvn -q clean compile -DskipTests
 
 # 运行（覆盖密钥）
 export JWT_SECRET=please-change-me-to-32bytes-min-secret
-export NACOS_USER=nacos
+export NACOS_USERNAME=nacos
 export NACOS_PASSWORD=nacos
 export GATEWAY_INTERNAL_TOKEN=xxx
 export YAPI_AES_KEY=xxx

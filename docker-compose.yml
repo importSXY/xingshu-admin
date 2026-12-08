@@ -80,7 +80,7 @@ services:
 
       # --- Nacos 3（MCP Registry 事实源）---
       NACOS_SERVER_ADDR: ${NACOS_SERVER_ADDR:-http://nacos:8848}
-      NACOS_USER: ${NACOS_USERNAME:-nacos}
+      NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
       NACOS_PASSWORD: ${NACOS_PASSWORD:-nacos}
       # Nacos 3 控制台独立端口；与本栈同网时指向 nacos 容器的 8080
       NACOS_CONSOLE_API_PORT: "8080"

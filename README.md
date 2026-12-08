@@ -1,5 +1,9 @@
 # 星枢 MCP 管理平台 · Xingshu MCP Admin
 
+> [!WARNING]
+> **生产部署必读**：未显式指定 profile 时默认以 `dev` 启动，`dev` 内置仅供本地体验的弱密钥/弱口令（JWT、引导管理员 `admin/admin123456`、YApi AES 密钥、Nacos 口令等）。
+> 上线前必须设置 `SPRING_PROFILES_ACTIVE=prod` 并通过环境变量注入全部密钥——缺失或仍为 dev 弱值时 `SecurityStartupGuard` 会直接拒绝启动。详见 [快速开始](#快速开始)。
+
 <p align="center">
   <b>把 Nacos 控制台里手工维护的 MCP 配置，变成一套可审计、可调试、可观测的 Web 控制台。</b>
 </p>
@@ -11,6 +15,12 @@
   <img alt="MySQL" src="https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql&logoColor=white">
   <img alt="Nacos" src="https://img.shields.io/badge/Nacos-3.x-2D7FF9">
   <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue">
+  <img alt="CI" src="https://github.com/importSXY/xingshu-admin/actions/workflows/ci.yml/badge.svg">
+</p>
+
+<p align="center">
+  <b>仓库</b>：<a href="https://github.com/importSXY/xingshu-admin">xingshu-admin</a>（本仓库）·
+  <a href="https://github.com/importSXY/xingshu-gateway">xingshu-gateway</a>（MCP 网关）
 </p>
 
 ---
@@ -212,7 +222,7 @@ export MYSQL_PASSWORD=root
 export AUTH_MODE=local
 export JWT_SECRET=please-change-me-to-a-32-byte-min-secret
 export NACOS_SERVER_ADDR=http://localhost:8848
-export NACOS_USER=nacos
+export NACOS_USERNAME=nacos
 export NACOS_PASSWORD=nacos
 export GATEWAY_INTERNAL_TOKEN=dev-internal-token
 
@@ -376,7 +386,7 @@ Nacos 3 官方镜像的强制参数（`NACOS_AUTH_TOKEN` / `NACOS_AUTH_IDENTITY_
 | `NACOS_SERVER_ADDR` | Nacos 地址，**留空视为未配置** | `http://localhost:8848` |
 | `NACOS_CONTEXT_PATH` | Nacos contextPath | `/nacos` |
 | `NACOS_CONSOLE_API_URL` | 分离部署时的控制台地址 | 自动推导 |
-| `NACOS_USER` / `NACOS_PASSWORD` | Nacos 账号 | `nacos` / `nacos` |
+| `NACOS_USERNAME` / `NACOS_PASSWORD` | Nacos 账号 | `nacos` / `nacos` |
 | `NACOS_AUTH_ENABLED` | Nacos 未开鉴权时置 `false` | `true` |
 | `GATEWAY_INTERNAL_TOKEN` | 网关内部令牌 | `dev-internal-token` |
 | `YAPI_AES_KEY` | 来源凭证的加密口令（内部派生 32 字节密钥） | dev 占位值 |

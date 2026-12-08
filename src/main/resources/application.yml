@@ -72,7 +72,7 @@ xingshu:
     # 分离部署的控制台端口（Nacos 3 默认 8080），仅在 console-api-url 为空时用于推导
     console-api-port: ${NACOS_CONSOLE_API_PORT:8080}
     # 基础配置不提供 Nacos 口令：dev 见 application-dev.yml，prod 必须注入
-    username: ${NACOS_USER:}
+    username: ${NACOS_USERNAME:}
     password: ${NACOS_PASSWORD:}
     # Nacos 未开启鉴权（nacos.core.auth.enabled=false）时置 false：跳过登录、请求不带 Authorization
     auth-enabled: ${NACOS_AUTH_ENABLED:true}
