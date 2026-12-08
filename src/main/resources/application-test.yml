@@ -17,7 +17,7 @@ xingshu:
   nacos:
     console-base-url: ${NACOS_SERVER_ADDR:http://localhost:8848}
     console-api-url: ${NACOS_CONSOLE_API_URL:}
-    username: ${NACOS_USER:nacos}
+    username: ${NACOS_USERNAME:nacos}
     password: ${NACOS_PASSWORD:nacos}
   gateway:
     internal-token: ${GATEWAY_INTERNAL_TOKEN:dev-internal-token}

@@ -28,7 +28,7 @@ xingshu:
     aes-key: ${YAPI_AES_KEY}
   nacos:
     # 无默认值：缺失即启动失败，避免静默用 nacos/nacos 登录
-    username: ${NACOS_USER}
+    username: ${NACOS_USERNAME}
     password: ${NACOS_PASSWORD}
 
 logging:

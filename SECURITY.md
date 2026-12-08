@@ -35,7 +35,7 @@ export GATEWAY_INTERNAL_TOKEN='<与网关保持一致>'
 export YAPI_AES_KEY="$(openssl rand -base64 32)"
 export MYSQL_USER='xingshu'
 export MYSQL_PASSWORD='<强口令>'
-export NACOS_USER='xingshu'
+export NACOS_USERNAME='xingshu'
 export NACOS_PASSWORD='<强口令>'
 export CORS_ALLOWED_ORIGINS='https://your-domain.example.com'
 ```

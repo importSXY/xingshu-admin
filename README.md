@@ -13,6 +13,11 @@
   <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue">
 </p>
 
+<p align="center">
+  <b>仓库</b>：<a href="https://github.com/importSXY/xingshu-admin">xingshu-admin</a>（本仓库）·
+  <a href="https://github.com/importSXY/xingshu-gateway">xingshu-gateway</a>（MCP 网关）
+</p>
+
 ---
 
 ## 目录
@@ -212,7 +217,7 @@ export MYSQL_PASSWORD=root
 export AUTH_MODE=local
 export JWT_SECRET=please-change-me-to-a-32-byte-min-secret
 export NACOS_SERVER_ADDR=http://localhost:8848
-export NACOS_USER=nacos
+export NACOS_USERNAME=nacos
 export NACOS_PASSWORD=nacos
 export GATEWAY_INTERNAL_TOKEN=dev-internal-token
 
@@ -376,7 +381,7 @@ Nacos 3 官方镜像的强制参数（`NACOS_AUTH_TOKEN` / `NACOS_AUTH_IDENTITY_
 | `NACOS_SERVER_ADDR` | Nacos 地址，**留空视为未配置** | `http://localhost:8848` |
 | `NACOS_CONTEXT_PATH` | Nacos contextPath | `/nacos` |
 | `NACOS_CONSOLE_API_URL` | 分离部署时的控制台地址 | 自动推导 |
-| `NACOS_USER` / `NACOS_PASSWORD` | Nacos 账号 | `nacos` / `nacos` |
+| `NACOS_USERNAME` / `NACOS_PASSWORD` | Nacos 账号 | `nacos` / `nacos` |
 | `NACOS_AUTH_ENABLED` | Nacos 未开鉴权时置 `false` | `true` |
 | `GATEWAY_INTERNAL_TOKEN` | 网关内部令牌 | `dev-internal-token` |
 | `YAPI_AES_KEY` | 来源凭证的加密口令（内部派生 32 字节密钥） | dev 占位值 |
