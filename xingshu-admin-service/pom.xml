@@ -12,9 +12,9 @@
     </parent>
 
     <groupId>com.xingshu.mcp</groupId>
-    <artifactId>xingshu-admin-service</artifactId>
+    <artifactId>xingshu-admin</artifactId>
     <version>1.0.0</version>
-    <name>xingshu-service</name>
+    <name>xingshu-admin</name>
     <description>MCP 网关管理平台后端（封装 Nacos 3 MCP Registry / YApi 导入 / 在线调试 / 实时监控）</description>
 
     <properties>
