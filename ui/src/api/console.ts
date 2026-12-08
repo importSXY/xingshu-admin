@@ -1,7 +1,7 @@
 /**
  * 租户 / 密钥 / 分组限流 / 调用明细接口。
  *
- * 契约来源：xingshu-admin-service `tenant` 模块
+ * 契约来源：后端 `tenant` 模块
  * （/api/v1/tenants、/api/v1/api-keys、/api/v1/group-limits、/api/v1/call-logs）。
  */
 import { del, get, post, put } from './http'

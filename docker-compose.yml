@@ -55,7 +55,8 @@ services:
   # ---------------------------------------------------------------
   admin-service:
     build:
-      context: ./xingshu-admin-service
+      # 后端即仓库根，构建上下文为根目录
+      context: .
       dockerfile: Dockerfile
     image: xingshu/admin-service:${ADMIN_TAG:-1.0.0}
     container_name: xingshu-admin-service
@@ -111,7 +112,7 @@ services:
   # ---------------------------------------------------------------
   admin-web:
     build:
-      context: ./xingshu-admin-web
+      context: ./ui
       dockerfile: Dockerfile
       args:
         VITE_API_BASE: /api/v1

@@ -1,0 +1,26 @@
+# 后端镜像构建上下文 = 仓库根，前端与文档不参与构建
+ui/
+docs/
+sql/
+docker-compose.yml
+
+# 构建产物
+target/
+build/
+
+# 编辑器 / 版本控制
+.idea/
+.vscode/
+.git/
+.gitignore
+*.iml
+
+# 日志与本地环境
+*.log
+.env
+.env.*
+
+# 文档与镜像自身描述文件
+*.md
+Dockerfile
+.dockerignore

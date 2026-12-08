@@ -1,6 +1,6 @@
-# xingshu-admin-service
+# 后端架构（仓库根）
 
-管理平台后端服务。封装 **Nacos 3 MCP Registry**、**接口导入（YApi / OpenAPI）**、**在线调试** 与 **实时监控** 四大能力，通过统一 REST 契约向 `xingshu-admin-web` 提供数据。
+管理平台后端服务。封装 **Nacos 3 MCP Registry**、**接口导入（YApi / OpenAPI）**、**在线调试** 与 **实时监控** 四大能力，通过统一 REST 契约向 `ui/` 前端提供数据。
 
 <p>
   <img alt="Spring Boot" src="https://img.shields.io/badge/Spring%20Boot-3.4-6DB33F?logo=springboot&logoColor=white">

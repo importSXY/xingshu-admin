@@ -1,18 +1,17 @@
 # 贡献指南（xingshu-admin）
 
-星枢管理平台：`xingshu-admin-service`（Spring Boot 3.x）+ `xingshu-admin-web`（Vue 3 + TS），
+星枢管理平台：仓库根为后端（Spring Boot 3.x），`ui/` 为前端（Vue 3 + TS），
 负责服务注册、工具管理、清单发布、监控与调用观测。
 
 ## 本地开发
 
 ```bash
-# 后端（需要 MySQL 8）
-cd xingshu-admin-service
+# 后端（仓库根，需要 MySQL 8）
 mvn test
 mvn spring-boot:run        # 默认 dev profile
 
 # 前端
-cd xingshu-admin-web
+cd ui
 pnpm install
 pnpm run dev
 ```
@@ -29,8 +28,8 @@ docker compose up -d
 
 ## 提交前自检
 
-- [ ] `mvn test` 通过（`xingshu-admin-service`）
-- [ ] `pnpm run build` 通过（`xingshu-admin-web`）
+- [ ] `mvn test` 通过（仓库根）
+- [ ] `pnpm run build` 通过（`ui/`）
 - [ ] 新增/修改的公共类与方法有 Javadoc
 - [ ] 未提交真实凭据、内网地址、`.env`
 - [ ] 新增配置项同时更新 `application.yml`、`application-dev.yml`、`application-prod.yml`、`.env.example` 与 `SECURITY.md`

@@ -1,8 +1,9 @@
 {
-  "name": "mcp-gateway-admin-web",
+  "name": "xingshu-admin-ui",
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@9.15.0",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",

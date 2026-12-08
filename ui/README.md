@@ -1,4 +1,4 @@
-# xingshu-admin-web
+# 前端（ui/）
 
 星枢 MCP 管理平台前端。Vite 5 + Vue 3.4 + TypeScript + Element Plus + Pinia + Vue Router 4 + ECharts + Monaco Editor。
 

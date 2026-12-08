@@ -1,5 +1,5 @@
 # =============================================================
-# mcp-gateway-admin-service 主配置（本地开发默认值）
+# xingshu-admin 主配置（本地开发默认值）
 # 所有密钥均通过环境变量注入，禁止入库明文、禁止进前端
 # =============================================================
 server:
@@ -7,7 +7,7 @@ server:
 
 spring:
   application:
-    name: mcp-gateway-admin-service
+    name: xingshu-admin
   # 未显式指定 profile 时按 dev 启动：dev 携带本地可用的默认值，
   # prod 必须通过环境变量注入全部密钥（缺失即启动失败）。
   profiles:

@@ -36,7 +36,7 @@ public class AuthController {
     public Result<Map<String, Object>> health() {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("status", "UP");
-        data.put("service", "mcp-gateway-admin-service");
+        data.put("service", "xingshu-admin");
         return Result.ok(data);
     }
 

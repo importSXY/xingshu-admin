@@ -26,7 +26,7 @@
 - [角色与权限](#角色与权限)
 - [数据模型](#数据模型)
 - [API 概览](#api-概览)
-- [子模块](#子模块)
+- [仓库结构](#仓库结构)
 - [工程约定](#工程约定)
 
 ---
@@ -201,8 +201,10 @@ mysql -u root -p < sql/data.sql     # 初始化角色 admin / developer / viewer
 
 ### 2. 启动后端
 
+仓库根即后端工程，直接在根目录执行：
+
 ```bash
-cd xingshu-admin/xingshu-admin-service
+cd xingshu-admin
 
 export MYSQL_HOST=localhost
 export MYSQL_USER=root
@@ -222,7 +224,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=test
 ### 3. 启动前端
 
 ```bash
-cd xingshu-admin/xingshu-admin-web
+cd xingshu-admin/ui
 
 pnpm install
 pnpm dev
@@ -248,23 +250,23 @@ pnpm dev
 ### 5. 生产打包
 
 ```bash
-# 后端
-cd xingshu-admin/xingshu-admin-service
+# 后端（仓库根）
+cd xingshu-admin
 mvn clean package -DskipTests
 
 # 前端
-cd ../xingshu-admin-web
-pnpm build        # 产物在 dist/，交由 Nginx 同源反代
+cd ui
+pnpm build        # 产物在 ui/dist/，交由 Nginx 同源反代
 ```
 
 ### 6. Docker
 
-两个子模块各带一个 `Dockerfile`，构建上下文分别是各自目录。
+后端 `Dockerfile` 在仓库根（构建上下文 = 仓库根），前端在 `ui/`（构建上下文 = `ui/`）。
 
 **后端**
 
 ```bash
-cd xingshu-admin/xingshu-admin-service
+cd xingshu-admin
 
 docker build -t xingshu/admin-service:1.0.0 .
 
@@ -281,7 +283,7 @@ docker run -d --name admin-service \
 **前端**（Nginx 托管 + `/api` 同源反代）
 
 ```bash
-cd xingshu-admin/xingshu-admin-web
+cd xingshu-admin/ui
 
 docker build -t xingshu/admin-web:1.0.0 .
 
@@ -544,13 +546,27 @@ erDiagram
 
 ---
 
-## 子模块
+## 仓库结构
 
-| 目录 | 说明 |
+仓库根即后端工程，前端是同级 `ui/` 子目录：
+
+```text
+xingshu-admin/
+├── pom.xml            # Spring Boot 后端（根即工程）
+├── src/               # 后端源码
+├── Dockerfile         # 后端镜像（上下文 = 仓库根）
+├── ui/                # Vue 3 前端
+├── sql/               # 建库建表与升级脚本
+├── docs/              # 架构与需求文档
+└── docker-compose.yml # MySQL + 后端 + 前端一键栈
+```
+
+| 路径 | 说明 |
 |---|---|
-| [`xingshu-admin-service`](xingshu-admin-service/README.md) | Spring Boot 后端，封装 Nacos / 导入管线 / 调试代理 / 指标聚合 |
-| [`xingshu-admin-web`](xingshu-admin-web/README.md) | Vue 3 前端，管理界面与设计规范 |
-| [`sql`](sql) | 建库建表与升级脚本 |
+| `pom.xml` + `src/` | Spring Boot 后端，封装 Nacos / 导入管线 / 调试代理 / 指标聚合，详见 [`docs/backend.md`](docs/backend.md) |
+| [`ui/`](ui/README.md) | Vue 3 前端，管理界面与设计规范 |
+| [`sql/`](sql) | 建库建表与升级脚本 |
+| [`docs/`](docs) | 后端架构（`backend.md`）、需求文档（`prd/`） |
 
 ---
 
