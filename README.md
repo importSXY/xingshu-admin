@@ -1,5 +1,9 @@
 # 星枢 MCP 管理平台 · Xingshu MCP Admin
 
+> [!WARNING]
+> **生产部署必读**：未显式指定 profile 时默认以 `dev` 启动，`dev` 内置仅供本地体验的弱密钥/弱口令（JWT、引导管理员 `admin/admin123456`、YApi AES 密钥、Nacos 口令等）。
+> 上线前必须设置 `SPRING_PROFILES_ACTIVE=prod` 并通过环境变量注入全部密钥——缺失或仍为 dev 弱值时 `SecurityStartupGuard` 会直接拒绝启动。详见 [快速开始](#快速开始)。
+
 <p align="center">
   <b>把 Nacos 控制台里手工维护的 MCP 配置，变成一套可审计、可调试、可观测的 Web 控制台。</b>
 </p>
@@ -11,6 +15,7 @@
   <img alt="MySQL" src="https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql&logoColor=white">
   <img alt="Nacos" src="https://img.shields.io/badge/Nacos-3.x-2D7FF9">
   <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue">
+  <img alt="CI" src="https://github.com/importSXY/xingshu-admin/actions/workflows/ci.yml/badge.svg">
 </p>
 
 <p align="center">

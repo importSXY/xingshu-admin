@@ -1,8 +1,9 @@
 packages:
   - '.'
 
-# 审批依赖构建脚本（pnpm 11+ 生效；pnpm 9.x 默认执行且会忽略此段）
-allowBuilds:
-  esbuild: true
-  '@parcel/watcher': true
-  vue-demi: true
+# 允许在安装时执行构建脚本（postinstall）的依赖白名单。
+# pnpm 官方字段为 onlyBuiltDependencies（pnpm 10+ 生效）；pnpm 9.x 会忽略该字段。
+onlyBuiltDependencies:
+  - esbuild
+  - '@parcel/watcher'
+  - vue-demi
