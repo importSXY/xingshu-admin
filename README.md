@@ -255,7 +255,7 @@ flowchart TB
 ```bash
 cd xingshu-admin
 
-mysql -u root -p < sql/schema.sql   # 建库 xingshu + 8 张表
+mysql -u root -p < sql/schema.sql   # 建库 xingshu + 15 张表
 mysql -u root -p < sql/data.sql     # 初始化角色 admin / developer / viewer
 ```
 
@@ -483,7 +483,7 @@ flowchart LR
 
 ## 数据模型
 
-8 张表，按职责分四组：
+15 张表，按职责分组：
 
 ```mermaid
 erDiagram
@@ -547,15 +547,75 @@ erDiagram
     }
 
     api_doc_sources ||--o{ import_drafts : "产生"
+    gateway_tenants ||--o{ gateway_api_keys : "持有"
+    gateway_api_keys ||--o{ gateway_api_key_groups : "授权"
+
+    gateway_consumer_stats {
+        bigint id PK
+        bigint instance_id
+        varchar consumer_name
+        bigint requests
+        bigint failures
+        datetime last_seen
+    }
+    gateway_consumer_daily {
+        bigint id PK
+        date stat_date
+        bigint instance_id
+        varchar consumer_name
+        bigint requests
+    }
+    gateway_tenants {
+        bigint id PK
+        varchar name UK
+        varchar status
+    }
+    gateway_api_keys {
+        bigint id PK
+        bigint tenant_id FK
+        varchar key_prefix
+        char key_hash UK
+        int rpm
+        varchar status
+    }
+    gateway_api_key_groups {
+        bigint id PK
+        bigint api_key_id FK
+        varchar group_name
+    }
+    gateway_group_limits {
+        bigint id PK
+        varchar group_name UK
+        int rpm
+    }
+    gateway_call_logs {
+        bigint id PK
+        datetime called_at
+        varchar tool_name
+        varchar server_group
+        bigint tenant_id
+        varchar key_prefix
+        varchar result_code
+        tinyint is_error
+    }
 ```
 
 | 分组 | 表 | 说明 |
 |---|---|---|
-| 权限 | `users` / `roles` / `user_roles` | 用户、角色、多对多关联 |
+| 权限 | `users` / `roles` / `user_roles` | 用户、角色、多对多关联；`username` 唯一，只存 BCrypt 哈希 |
 | 运行态 | `gateway_instances` | 监控轮询与调试目标，`base_url` 唯一 |
+| 消费端统计 | `gateway_consumer_stats` / `gateway_consumer_daily` | 跨网关重启的累计值（`reported_*` 作增量基线，管理端重启不重复累加）+ 按自然日趋势，保留 90 天 |
 | 业务元数据 | `service_bindings` | 与 Nacos 按 `mcp_service_name` 关联，`server_group` 决定归属分组 |
 | 导入 | `api_doc_sources` / `import_drafts` | 接口文档来源（YApi / OpenAPI，凭证 AES 加密）+ 草稿（`DRAFT` → `PUBLISHED`） |
+| 调用方准入 | `gateway_tenants` / `gateway_api_keys` / `gateway_api_key_groups` / `gateway_group_limits` | 租户 → 密钥（只存 SHA-256 哈希 + 展示前缀）→ 分组授权（多对多）；分组限流总阀为可选覆盖，无记录时取该组密钥 `rpm` 之和 |
+| 调用明细 | `gateway_call_logs` | 只落 `tools/call` 与被拦截请求，含拒绝原因、耗时、租户/密钥快照，保留 90 天 |
 | 审计 | `audit_logs` | `@Audited` 切面写入，参数已脱敏 |
+
+补充说明：
+
+- `gateway_api_key_groups.group_name`、`gateway_group_limits.group_name` 对应 `service_bindings.server_group`，靠应用层约定关联、**没有外键**，改分组名要两边同步。
+- `gateway_call_logs.instance_id` 是网关自报的实例标识（字符串），不是 `gateway_instances.id`；实例下线后历史明细仍保留。
+- `gateway_api_keys` 轮换时旧行置 `ROTATING` 并记录 `rotated_at`，24h 宽限期内新旧密钥都可用；宽限期结束后由网关按过期处理（管理端不主动改回 `REVOKED`）。
 
 **升级脚本**（针对旧版本建库的环境，全新部署可跳过）：
 
