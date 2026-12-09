@@ -37,7 +37,10 @@ server {
         proxy_pass http://admin_backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
-        proxy_set_header Host $host;
+        # 必须用 $http_host 而不是 $host：$host 会丢掉非标准端口（如浏览器访问 :8000），
+        # 后端据此算出 http://ip:80，与浏览器 Origin 的 http://ip:8000 端口不一致，
+        # 会被 Spring 的 CorsFilter 判定为跨域并回 403 "Invalid CORS request"。
+        proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;

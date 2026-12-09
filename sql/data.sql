@@ -3,6 +3,9 @@
 -- 幂等：重复执行不会产生重复数据
 -- =============================================================
 
+-- 同 schema.sql：客户端默认字符集可能是 latin1，必须先显式声明
+SET NAMES utf8mb4 COLLATE utf8mb4_general_ci;
+
 USE `xingshu`;
 
 INSERT IGNORE INTO `roles` (`code`, `name`) VALUES

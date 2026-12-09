@@ -34,6 +34,9 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       TZ: Asia/Shanghai
+      # 初始化脚本由容器内 mysql 客户端导入；locale 为 C 时它会退化成 latin1，
+      # 导致 UTF-8 的 sql 文件被双重编码成乱码。这里固定 UTF-8 locale。
+      LANG: C.UTF-8
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_general_ci
@@ -74,6 +77,9 @@ services:
 
       # --- 认证 ---
       AUTH_MODE: ${AUTH_MODE:-local}
+      # 浏览器 Origin 白名单（逗号分隔，支持通配）。同源反代下正常不会走到 CORS 校验；
+      # 前后端不同源/不同端口部署时在此追加，例如 http://192.168.1.10:8000
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
       BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-admin123456}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required - copy .env.compose.example to .env}
