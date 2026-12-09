@@ -118,6 +118,8 @@ services:
       args:
         VITE_API_BASE: /api/v1
         VITE_BASE: ${VITE_BASE:-/}
+        # npm 镜像源；海外环境可设为 https://registry.npmjs.org
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
     image: xingshu/admin-web:${ADMIN_TAG:-1.0.0}
     container_name: xingshu-admin-web
     depends_on:

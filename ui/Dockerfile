@@ -21,6 +21,14 @@ ARG NGINX_IMAGE=nginx:1.27-alpine
 # ---------- 构建阶段 ----------
 FROM ${NODE_IMAGE} AS build
 
+# npm / pnpm 统一走国内镜像：容器内直连 registry.npmjs.org 会大量 ETIMEDOUT。
+# lockfile 为 v9 且不含 registry 地址，换源不影响 --frozen-lockfile 的校验。
+# 海外网络可覆盖：--build-arg NPM_REGISTRY=https://registry.npmjs.org
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY} \
+    NPM_CONFIG_FETCH_RETRIES=5 \
+    NPM_CONFIG_FETCH_TIMEOUT=120000
+
 # 项目 lockfile 为 9.0，对应 pnpm 9
 RUN npm i -g pnpm@9.15.9 --no-fund --no-audit
 
