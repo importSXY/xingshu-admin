@@ -308,7 +308,7 @@ flowchart LR
 ## 数据库
 
 ```bash
-mysql -u root -p < ../sql/schema.sql   # 建库 + 8 张表（utf8mb4）
+mysql -u root -p < ../sql/schema.sql   # 建库 + 15 张表（utf8mb4）
 mysql -u root -p < ../sql/data.sql     # 初始化角色 admin/developer/viewer
 ```
 
