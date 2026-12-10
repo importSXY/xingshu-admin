@@ -37,6 +37,10 @@ services:
       # 初始化脚本由容器内 mysql 客户端导入；locale 为 C 时它会退化成 latin1，
       # 导致 UTF-8 的 sql 文件被双重编码成乱码。这里固定 UTF-8 locale。
       LANG: C.UTF-8
+      # 由官方 entrypoint 在跑 /docker-entrypoint-initdb.d 之前先建库：
+      # 这样即使后续 sql 初始化脚本中途失败，库本身也一定存在，
+      # 不会出现"容器在跑但 xingshu 库没有"的情况。
+      MYSQL_DATABASE: xingshu
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_general_ci

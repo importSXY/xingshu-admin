@@ -9,7 +9,7 @@
 -- 显式声明连接字符集：官方 mysql 镜像的客户端在 locale 为 C 时会把
 -- character_set_client 解析成 latin1，本文件是 UTF-8 字节，会被按 latin1
 -- 解成“ç³»ç»Ÿ”这类乱码再以 utf8mb4 存库（双重编码）。
-SET NAMES utf8mb4 COLLATE utf8mb4_general_ci;
+SET NAMES 'utf8mb4' COLLATE 'utf8mb4_general_ci';
 
 CREATE DATABASE IF NOT EXISTS `xingshu`
     DEFAULT CHARACTER SET utf8mb4
