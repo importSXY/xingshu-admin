@@ -9,6 +9,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { consoleApi } from '@/api/console'
+import { copyText as copyToClipboard } from '@/utils/clipboard'
 import { fmtNum } from '@/utils/json'
 import type { ApiKeyItem, GroupInfo, IssuedKey, Tenant, TenantPayload, TenantStatus } from '@/types'
 
@@ -219,10 +220,9 @@ function showIssued(key: IssuedKey): void {
 
 async function copyPlaintext(): Promise<void> {
   if (!issued.value) return
-  try {
-    await navigator.clipboard.writeText(issued.value.plaintext)
+  if (await copyToClipboard(issued.value.plaintext)) {
     ElMessage.success('已复制到剪贴板')
-  } catch {
+  } else {
     ElMessage.warning('浏览器拒绝访问剪贴板，请手动复制')
   }
 }

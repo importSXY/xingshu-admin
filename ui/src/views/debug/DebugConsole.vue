@@ -10,6 +10,7 @@ import { ElMessage } from 'element-plus'
 import { debugApi } from '@/api/debug'
 import { monitorApi } from '@/api/monitor'
 import { useAppStore } from '@/stores/app'
+import { copyText as copyToClipboard } from '@/utils/clipboard'
 import { formatNumber, latencyText, timeText } from '@/utils/format'
 import { highlightJson } from '@/utils/highlight'
 import type { DebugCallResult, DebugHistoryItem, DebugTool, JsonSchema, MonitorOverview } from '@/types'
@@ -249,10 +250,9 @@ const statusLine = computed(() => {
 
 async function copyResult() {
   if (!shownText.value) return
-  try {
-    await navigator.clipboard.writeText(shownText.value)
+  if (await copyToClipboard(shownText.value)) {
     ElMessage.success('已复制')
-  } catch {
+  } else {
     ElMessage.error('复制失败')
   }
 }
@@ -275,10 +275,9 @@ async function copyCurl() {
   -H 'Accept: application/json, text/event-stream' \\
   -H 'Authorization: Bearer <token>' \\
   -d '${JSON.stringify(body)}'`
-  try {
-    await navigator.clipboard.writeText(curl)
+  if (await copyToClipboard(curl)) {
     ElMessage.success('curl 已复制到剪贴板')
-  } catch {
+  } else {
     ElMessage.error('复制失败')
   }
 }

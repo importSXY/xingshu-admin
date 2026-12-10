@@ -10,6 +10,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { serviceApi } from '@/api/service'
 import { debugApi } from '@/api/debug'
 import { monitorApi } from '@/api/monitor'
+import { copyText as copyToClipboard } from '@/utils/clipboard'
 import { display, formatNumber, latencyText, nextVersion, timeText, versionText } from '@/utils/format'
 import { confirmByName, showOpResult } from '@/composables/operation'
 import type { DebugTool, McpServiceDetail, ServiceConnection, ServiceMetrics } from '@/types'
@@ -278,10 +279,10 @@ const clientConfig = computed(() =>
 )
 
 async function copyText(text: string, label: string) {
-  try {
-    await navigator.clipboard.writeText(text)
+  // 走统一封装：http + IP 部署下 navigator.clipboard 不可用，会自动降级
+  if (await copyToClipboard(text)) {
     ElMessage.success(`${label}已复制`)
-  } catch {
+  } else {
     ElMessage.warning('复制失败，请手动选择文本')
   }
 }

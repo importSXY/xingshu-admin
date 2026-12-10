@@ -10,6 +10,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { serviceApi } from '@/api/service'
 import { monitorApi } from '@/api/monitor'
+import { copyText as copyToClipboard } from '@/utils/clipboard'
 import { display, formatNumber, nextVersion } from '@/utils/format'
 import { confirmByName, showOpResult } from '@/composables/operation'
 import type { MonitorOverview, ServiceConnection, ServiceListItem } from '@/types'
@@ -199,10 +200,9 @@ const configText = computed(() => {
 
 async function copyConfig() {
   if (!configText.value) return
-  try {
-    await navigator.clipboard.writeText(configText.value)
+  if (await copyToClipboard(configText.value)) {
     ElMessage.success('已复制接入配置')
-  } catch {
+  } else {
     ElMessage.error('复制失败，请手动选中代码块')
   }
 }

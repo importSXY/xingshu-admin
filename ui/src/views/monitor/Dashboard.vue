@@ -10,6 +10,7 @@ import { Check, CopyDocument, Refresh } from '@/components/icons'
 import { ElMessage } from 'element-plus'
 import { monitorApi } from '@/api/monitor'
 import { useChart, useCountUp, chartPalette, chartGrid, chartAxis, chartTooltip, hexAlpha } from '@/utils/chart'
+import { copyText as copyToClipboard } from '@/utils/clipboard'
 import { abbrNumber, formatNumber, latencyText, percent, timeText } from '@/utils/format'
 import type { InstanceMetrics, MonitorOverview } from '@/types'
 
@@ -178,10 +179,9 @@ const quickstart = `{
   }
 }`
 async function copyQuickstart() {
-  try {
-    await navigator.clipboard.writeText(quickstart)
+  if (await copyToClipboard(quickstart)) {
     ElMessage.success('已复制配置片段')
-  } catch {
+  } else {
     ElMessage.warning('浏览器不允许写入剪贴板，请手动选择复制')
   }
 }
