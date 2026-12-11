@@ -121,6 +121,32 @@ const result = ref<ImportPublishResult | null>(null)
 
 const unmappedCount = computed(() => draftTools.value.filter((t) => t._unmapped && Object.keys(t._unmapped).length).length)
 
+/* ---- 发布预览 / 结果摘要 ---- */
+const targetServiceToolCount = computed(
+  () => services.value.find((s) => s.name === targetService.value)?.toolCount ?? 0
+)
+const wroteCount = computed(
+  () => (result.value?.success?.length ?? 0) + (result.value?.overridden?.length ?? 0)
+)
+const failedCount = computed(() => result.value?.failed?.length ?? 0)
+const skippedCount = computed(() => result.value?.skipped?.length ?? 0)
+/** 全成功 / 部分成功 / 全失败三态，决定结果横幅配色 */
+const resultTone = computed<'ok' | 'warn' | 'bad'>(() =>
+  failedCount.value === 0 ? 'ok' : wroteCount.value === 0 ? 'bad' : 'warn'
+)
+const resultTitle = computed(() => {
+  const svc = result.value?.targetMcpService || targetService.value
+  if (resultTone.value === 'ok') return `发布完成，${wroteCount.value} 个工具已写入 ${svc}`
+  if (resultTone.value === 'bad') return `发布失败，${failedCount.value} 个工具均未写入`
+  return `部分完成：${wroteCount.value} 个已写入，${failedCount.value} 个失败`
+})
+const resultSub = computed(() => {
+  const parts: string[] = []
+  if (skippedCount.value) parts.push(`${skippedCount.value} 个同名工具被跳过`)
+  if (failedCount.value) parts.push('失败原因见下表')
+  return parts.join('；')
+})
+
 async function loadSources() {
   try {
     sources.value = await apiDocApi.sources()
@@ -343,6 +369,7 @@ async function generateDraft() {
     expandedDesc.value = []
     if (full.draft?.warnings?.length) draftWarnings.value = full.draft.warnings
     step.value = 3
+    ElMessage.success(`已生成 ${draftTools.value.length} 个工具草稿，请核对工具名与描述`)
   } finally {
     submitting.value = false
   }
@@ -385,6 +412,19 @@ async function publishDraft() {
     })
     result.value = r
     step.value = 5
+    // 步骤切换本身没有视觉反馈，必须显式告知结果
+    const wrote = (r.success?.length ?? 0) + (r.overridden?.length ?? 0)
+    const failed = r.failed?.length ?? 0
+    const skipped = r.skipped?.length ?? 0
+    if (wrote === 0 && failed > 0) {
+      ElMessage.error(`发布失败：${failed} 个工具未写入，请查看结果报告`)
+    } else if (failed > 0 || skipped > 0) {
+      ElMessage.warning(
+        `已发布 ${wrote} 个工具${failed ? `，${failed} 个失败` : ''}${skipped ? `，${skipped} 个跳过` : ''}`
+      )
+    } else {
+      ElMessage.success(`已发布 ${wrote} 个工具到 ${r.targetMcpService}`)
+    }
   } finally {
     submitting.value = false
   }
@@ -721,36 +761,63 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
     </div>
 
     <!-- ④ 目标服务 + 冲突策略 -->
-    <div v-show="step === 4" class="card narrow">
-      <div class="ch">
-        <h2>发布设置</h2>
-        <span class="hint">草稿写入目标服务的工具清单</span>
-      </div>
-      <div class="fields">
-        <div class="field">
-          <label>目标 MCP 服务 <i class="req">*</i></label>
-          <select v-model="targetService" class="inp">
-            <option value="" disabled>选择目标服务</option>
-            <option v-for="s in services" :key="s.name" :value="s.name">{{ s.name }}（{{ s.toolCount }} 个工具）</option>
-          </select>
-          <p class="tip">发布后工具立即出现在该服务的工具清单中</p>
+    <div v-show="step === 4" class="publish-grid">
+      <div class="card">
+        <div class="ch">
+          <h2>发布设置</h2>
+          <span class="hint">草稿写入目标服务的工具清单</span>
         </div>
-        <div class="field">
-          <label>冲突策略</label>
-          <div class="radio-row">
-            <label><input v-model="conflictStrategy" type="radio" value="skip" /> 跳过同名工具</label>
-            <label><input v-model="conflictStrategy" type="radio" value="overwrite" /> 覆盖同名工具</label>
+        <div class="fields">
+          <div class="field">
+            <label>目标 MCP 服务 <i class="req">*</i></label>
+            <el-select v-model="targetService" placeholder="选择目标服务" style="width: 100%">
+              <el-option v-for="s in services" :key="s.name" :label="`${s.name}（${s.toolCount} 个工具）`" :value="s.name" />
+            </el-select>
+            <p class="tip">发布后工具立即出现在该服务的工具清单中</p>
           </div>
-          <p class="tip">未勾选覆盖时，同名工具将被跳过并列入结果报告</p>
+          <div class="field">
+            <label>冲突策略</label>
+            <div class="radio-row">
+              <label><input v-model="conflictStrategy" type="radio" value="skip" /> 跳过同名工具</label>
+              <label><input v-model="conflictStrategy" type="radio" value="overwrite" /> 覆盖同名工具</label>
+            </div>
+            <p class="tip">未勾选覆盖时，同名工具将被跳过并列入结果报告</p>
+          </div>
+        </div>
+      </div>
+      <div class="card side">
+        <div class="ch pad"><h2>发布预览</h2></div>
+        <div class="side-body">
+          <div class="kv"><span>将写入工具</span><b>{{ draftTools.length }} 个</b></div>
+          <div class="kv"><span>目标服务</span><b class="mono">{{ targetService || '未选择' }}</b></div>
+          <div class="kv"><span>服务现有工具</span><b>{{ targetServiceToolCount }} 个</b></div>
+          <div class="kv">
+            <span>冲突策略</span>
+            <b>{{ conflictStrategy === 'overwrite' ? '覆盖同名工具' : '跳过同名工具' }}</b>
+          </div>
+          <p v-if="incompleteCount" class="side-note warn">
+            {{ incompleteCount }} 条工具描述待完善，可返回上一步补全后再发布
+          </p>
+          <p class="side-note">发布后工具立即出现在该服务的工具清单中，无需再发布服务版本。</p>
         </div>
       </div>
     </div>
 
-    <!-- 结果报告 -->
-    <div v-show="step === 5" class="card narrow">
+    <!-- 结果报告：单栏。左右并排时内容多的一侧会把另一侧顶出空白，这里只留一列 -->
+    <div v-show="step === 5" class="card">
       <div class="ch">
         <h2>导入结果</h2>
-        <span class="hint">按工具名逐条核对，失败项可修正后重试</span>
+        <span class="hint">按工具名逐条核对</span>
+        <div class="r">
+          <button class="lnk" type="button" @click="router.push('/tool')">去工具列表核对 →</button>
+        </div>
+      </div>
+      <div class="res-banner" :class="resultTone">
+        <span class="rd"></span>
+        <div>
+          <b>{{ resultTitle }}</b>
+          <em v-if="resultSub">{{ resultSub }}</em>
+        </div>
       </div>
       <div class="report">
         <div class="rep ok">
@@ -766,7 +833,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
           <b>{{ result?.failed?.length ?? 0 }}</b><span>失败</span>
         </div>
       </div>
-      <div class="tblwrap" style="margin-top: 12px">
+      <div v-if="failedCount" class="tblwrap" style="margin-top: 12px">
         <table>
           <thead>
             <tr>
@@ -779,13 +846,10 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
               <td><span class="mono">{{ row.name }}</span></td>
               <td class="dim wrap">{{ row.reason }}</td>
             </tr>
-            <tr v-if="!result?.failed?.length">
-              <td colspan="2"><div class="empty">无失败项</div></td>
-            </tr>
           </tbody>
         </table>
       </div>
-      <div v-if="result?.skipped?.length" class="tblwrap" style="margin-top: 10px">
+      <div v-if="skippedCount" class="tblwrap" style="margin-top: 10px">
         <table>
           <thead>
             <tr>
@@ -793,11 +857,18 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
             </tr>
           </thead>
           <tbody>
-            <tr v-for="s in result.skipped" :key="s">
+            <tr v-for="s in result?.skipped ?? []" :key="s">
               <td><span class="mono">{{ s }}</span></td>
             </tr>
           </tbody>
         </table>
+      </div>
+      <div v-if="!failedCount && !skippedCount" class="res-clear">全部工具已按预期写入，无需处理。</div>
+      <div class="res-legend">
+        <span><b>成功</b>新写入目标服务</span>
+        <span><b>覆盖</b>替换同名工具</span>
+        <span><b>跳过</b>同名已存在，未写入</span>
+        <span><b>失败</b>校验未通过，未写入</span>
       </div>
     </div>
 
@@ -860,8 +931,97 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
   padding: 12px 16px 16px;
   background: var(--c-bg-subtle, rgba(255, 255, 255, 0.03));
 }
-.narrow {
-  max-width: 720px;
+/* 第 4/5 步：主内容 + 右侧衍生信息（预览 / 说明），避免整卡被窄栏压出大片空白 */
+.publish-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+  align-items: stretch;
+}
+.side-body {
+  padding: 6px 15px 14px;
+}
+.kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--c-soft);
+  font-size: var(--fs-xs);
+  color: var(--c-dim);
+}
+.kv b {
+  color: var(--c-text);
+  font-weight: 600;
+  text-align: right;
+  word-break: break-all;
+}
+.side-note {
+  margin: 10px 0 0;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--c-dim);
+}
+.side-note.warn {
+  color: var(--warning-text);
+}
+
+/* 结果横幅：步骤切换本身无视觉反馈，用它把「发生了什么」钉在页面上 */
+.res-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 10px 15px 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+  font-size: var(--fs-xs);
+}
+.res-banner .rd {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin-top: 5px;
+  border-radius: 50%;
+}
+.res-banner b {
+  display: block;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--c-text);
+}
+.res-banner em {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  color: var(--c-dim);
+}
+.res-banner.ok {
+  border-color: color-mix(in oklab, var(--c-ok, #52c41a) 40%, var(--c-line));
+  background: color-mix(in oklab, var(--c-ok, #52c41a) 10%, transparent);
+}
+.res-banner.ok .rd {
+  background: var(--c-ok, #52c41a);
+}
+.res-banner.warn {
+  border-color: color-mix(in oklab, var(--c-warn, #faad14) 40%, var(--c-line));
+  background: color-mix(in oklab, var(--c-warn, #faad14) 10%, transparent);
+}
+.res-banner.warn .rd {
+  background: var(--c-warn, #faad14);
+}
+.res-banner.bad {
+  border-color: color-mix(in oklab, var(--danger-text) 40%, var(--c-line));
+  background: var(--danger-subtle);
+}
+.res-banner.bad .rd {
+  background: var(--danger-text);
+}
+@media (max-width: 1080px) {
+  .publish-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .steps {
   max-width: none;
@@ -953,9 +1113,30 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
   gap: 4px;
   font-size: var(--text-sm);
 }
+/* 结果页单栏铺满，统计块与标题左对齐，不贴卡片边框 */
 .report {
   display: flex;
   gap: 10px;
+  padding: 0 15px;
+}
+.res-clear {
+  padding: 18px 15px 4px;
+  font-size: var(--fs-xs);
+  color: var(--c-dim);
+}
+/* 四个数字的含义放在页脚图例里，省掉右侧说明卡 */
+.res-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 14px 15px 16px;
+  font-size: var(--fs-2xs, 11px);
+  color: var(--c-dim);
+}
+.res-legend b {
+  margin-right: 4px;
+  font-weight: 600;
+  color: var(--c-muted);
 }
 .rep {
   flex: 1;
@@ -987,12 +1168,13 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
 .rep.bad b {
   color: var(--danger-text);
 }
+/* 两个字段并排铺满左栏：单列 380px 会让卡片内右侧空出一大块 */
 .fields {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-  max-width: 380px;
   margin-top: 12px;
+  padding: 0 15px 16px;
 }
 .field .req {
   color: var(--danger-text);
@@ -1003,21 +1185,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
   font-size: var(--fs-xs);
   color: var(--c-dim);
 }
-.radio-row {
-  display: flex;
-  gap: 16px;
-  padding-top: 5px;
-}
-.radio-row label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-sm);
-  color: var(--c-text);
-}
-.radio-row input {
-  accent-color: var(--accent);
-}
+/* 单选样式已下沉到 styles/console.scss（.radio-row），这里不再局部覆盖 */
 
 /* ===== 接口来源弹窗：标题区 / 表单分组 / 底部主次 =====
  * 弹窗外壳（header/body/footer 的内边距与分隔线）在 styles/element.scss，

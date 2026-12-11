@@ -21,6 +21,8 @@ const loadError = ref('')
 
 const ROLE_LABEL: Record<RoleCode, string> = { admin: '管理员', developer: '研发', viewer: '只读' }
 const ROLE_LIST = Object.keys(ROLE_LABEL) as RoleCode[]
+/** 取消确认后重建下拉，让它显示真实角色（el-select 不会自动回退到 model-value） */
+const roleRev = ref(0)
 
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
@@ -75,6 +77,7 @@ async function changeRole(row: UserInfo, role: RoleCode) {
       }
     )
   } catch {
+    roleRev.value++
     return
   }
   try {
@@ -236,15 +239,16 @@ async function resetPassword(row: UserInfo) {
             <td class="sname">{{ display(row.name) }}</td>
             <td class="mono dim">{{ row.email }}</td>
             <td>
-              <select
+              <el-select
                 v-perm="'admin'"
-                class="inp"
-                style="width: 104px; height: 24px; font-size: var(--fs-xs)"
-                :value="primaryRole(row)"
-                @change="changeRole(row, ($event.target as HTMLSelectElement).value as RoleCode)"
+                :key="`${row.id}-${primaryRole(row)}-${roleRev}`"
+                :model-value="primaryRole(row)"
+                size="small"
+                style="width: 104px"
+                @change="(v: string) => changeRole(row, v as RoleCode)"
               >
-                <option v-for="r in ROLE_LIST" :key="r" :value="r">{{ ROLE_LABEL[r] }}</option>
-              </select>
+                <el-option v-for="r in ROLE_LIST" :key="r" :label="ROLE_LABEL[r]" :value="r" />
+              </el-select>
             </td>
             <td>
               <span class="st" :class="row.status === 'DISABLED' ? 'dim' : 'ok'">

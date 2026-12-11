@@ -13,7 +13,6 @@ import { lintTool } from '@/utils/template-lint'
 import SchemaTableEditor from '@/components/SchemaTableEditor.vue'
 import TemplateEditor from '@/components/TemplateEditor.vue'
 import JsonPreview from '@/components/JsonPreview.vue'
-import StatusBadge from '@/components/StatusBadge.vue'
 import ToolDescriptionFields from '@/components/ToolDescriptionFields.vue'
 import { composeDescription } from '@/utils/tool-description'
 import type {
@@ -157,8 +156,7 @@ const sections: Array<{ key: ToolSectionKey; label: string; warn?: boolean }> = 
   { key: 'schema', label: '入参 Schema' },
   { key: 'request', label: '请求构造' },
   { key: 'position', label: '参数位置' },
-  { key: 'response', label: '响应改写' },
-  { key: 'error', label: '错误改写', warn: true }
+  { key: 'response', label: '响应改写' }
 ]
 
 const activeSection = ref<ToolSectionKey>('basic')
@@ -453,15 +451,15 @@ function removeHeader(idx: number) {
                   <span v-if="requiredParams.has(p)" class="required-mark">*</span>
                 </td>
                 <td>
-                  <select
-                    class="inp"
-                    style="width: 120px; height: 26px; font-size: var(--fs-xs)"
-                    :value="argsPosition[p] ?? ''"
-                    @change="argsPosition[p] = ($event.target as HTMLSelectElement).value as ArgPosition"
+                  <el-select
+                    :model-value="argsPosition[p] ?? ''"
+                    size="small"
+                    placeholder="选择位置"
+                    style="width: 120px"
+                    @change="(v: string) => (argsPosition[p] = v as ArgPosition)"
                   >
-                    <option value="" disabled>选择位置</option>
-                    <option v-for="opt in POSITION_OPTIONS" :key="opt" :value="opt">{{ opt }}</option>
-                  </select>
+                    <el-option v-for="opt in POSITION_OPTIONS" :key="opt" :label="opt" :value="opt" />
+                  </el-select>
                 </td>
                 <td class="dim">{{ positionHint(p) }}</td>
               </tr>
@@ -485,15 +483,7 @@ function removeHeader(idx: number) {
           <TemplateEditor v-if="responseMode !== 'passthrough'" v-model="responseTemplate" height="200px" />
         </section>
 
-        <!-- 错误改写 -->
-        <section id="section-error" class="form-section">
-          <h3 class="section-title">
-            错误改写
-            <StatusBadge status="direct" style="margin-left: var(--space-2)" />
-          </h3>
-          <p class="form-tip">当前网关版本不生效：配置会保存，待网关升级后自动生效。</p>
-          <TemplateEditor v-model="errorResponseTemplate" height="160px" />
-        </section>
+        <!-- 错误改写：当前网关不消费 errorResponseTemplate，入口先隐藏，待上游支持后再放出 -->
       </div>
 
       <!-- 右：实时 JSON 预览 -->

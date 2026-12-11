@@ -35,10 +35,10 @@ export const consoleApi = {
   calls: (q: CallQuery) => get<PageResult<CallRecord>>('/call-logs', toParams(q)),
   /** 单条明细 + 链路（按主键） */
   callDetail: (id: number) => get<CallDetail>(`/call-logs/${id}`),
-  /** 慢调用 Top N */
-  slowCalls: (hours = 24, limit = 5) => get<SlowCall[]>('/call-logs/slow-calls', { hours, limit }),
-  /** 指标卡：总量 / 被拦截 / 429 */
-  callStats: (hours = 24) => get<CallStats>('/call-logs/stats', { hours }),
+  /** 慢调用 Top N（窗口按分钟，与页面时间范围一致） */
+  slowCalls: (minutes = 1440, limit = 5) => get<SlowCall[]>('/call-logs/slow-calls', { minutes, limit }),
+  /** 指标卡：总量 / 被拦截 / 429（窗口按分钟，与页面时间范围一致） */
+  callStats: (minutes = 1440) => get<CallStats>('/call-logs/stats', { minutes }),
 
   tenants: () => get<Tenant[]>('/tenants'),
   createTenant: (payload: TenantPayload) => post<Tenant>('/tenants', payload),

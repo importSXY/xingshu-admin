@@ -50,10 +50,9 @@ const rangeText = computed(() => {
   const to = Math.min(pageNo.value * pageSize, total.value)
   return `${from}–${to} / ${fmtNum(total.value)}`
 })
-const rangeHours = computed(() => {
-  const minutes = RANGES.find((r) => r.key === range.value)?.minutes ?? 15
-  return Math.max(1, Math.ceil(minutes / 60))
-})
+/** 当前时间范围的分钟数：明细 from 与指标卡窗口共用，避免两处各算一套 */
+const rangeMinutes = computed(() => RANGES.find((r) => r.key === range.value)?.minutes ?? 15)
+const rangeLabel = computed(() => RANGES.find((r) => r.key === range.value)?.label ?? '15 分钟')
 
 /** 当前页统计：后端未提供按页聚合，页内均值只作为快速感知 */
 const pageAvg = computed(() => {
@@ -70,8 +69,7 @@ function localIso(date: Date): string {
 }
 
 function rangeFrom(): string {
-  const minutes = RANGES.find((r) => r.key === range.value)?.minutes ?? 15
-  return localIso(new Date(Date.now() - minutes * 60_000))
+  return localIso(new Date(Date.now() - rangeMinutes.value * 60_000))
 }
 
 function fmtTime(value?: string | null): string {
@@ -115,7 +113,7 @@ async function load(): Promise<void> {
 
 async function loadSlow(): Promise<void> {
   try {
-    slow.value = await consoleApi.slowCalls(24, 5)
+    slow.value = await consoleApi.slowCalls(rangeMinutes.value, 5)
   } catch {
     slow.value = []
   }
@@ -123,7 +121,7 @@ async function loadSlow(): Promise<void> {
 
 async function loadStats(): Promise<void> {
   try {
-    stats.value = await consoleApi.callStats(rangeHours.value)
+    stats.value = await consoleApi.callStats(rangeMinutes.value)
   } catch {
     stats.value = { total: 0, blocked: 0, throttled: 0 }
   }
@@ -175,6 +173,7 @@ watch(
       detail.value = null
       load()
       loadStats()
+      loadSlow()
     }, 280)
   }
 )
@@ -214,7 +213,7 @@ onMounted(async () => {
       <div class="metric">
         <div class="lb">窗口调用 <span>TOTAL</span></div>
         <span class="val">{{ fmtNum(stats.total) }}<small>条</small></span>
-        <div class="ft">近 {{ rangeHours }}h · 按时间倒序</div>
+        <div class="ft">近 {{ rangeLabel }} · 按时间倒序</div>
       </div>
       <div class="metric">
         <div class="lb">被拦截 <span>BLOCKED</span></div>
@@ -241,17 +240,17 @@ onMounted(async () => {
         </div>
         <div class="field">
           <label>租户</label>
-          <select v-model="filters.tenantId" class="inp">
-            <option value="all">全部租户</option>
-            <option v-for="t in tenants" :key="t.id" :value="t.id">{{ t.name }}</option>
-          </select>
+          <el-select v-model="filters.tenantId" style="width: 100%">
+            <el-option label="全部租户" value="all" />
+            <el-option v-for="t in tenants" :key="t.id" :label="t.name" :value="t.id" />
+          </el-select>
         </div>
         <div class="field">
           <label>分组</label>
-          <select v-model="filters.serverGroup" class="inp">
-            <option value="all">全部分组</option>
-            <option v-for="g in groups" :key="g.name" :value="g.name">{{ g.name }}</option>
-          </select>
+          <el-select v-model="filters.serverGroup" style="width: 100%">
+            <el-option label="全部分组" value="all" />
+            <el-option v-for="g in groups" :key="g.name" :label="g.name" :value="g.name" />
+          </el-select>
         </div>
         <div class="field">
           <label>工具</label>
@@ -267,12 +266,12 @@ onMounted(async () => {
         </div>
         <div class="field">
           <label>结果</label>
-          <select v-model="filters.result" class="inp">
-            <option value="all">全部</option>
-            <option value="success">成功</option>
-            <option value="error">失败</option>
-            <option value="429">限流 429</option>
-          </select>
+          <el-select v-model="filters.result" style="width: 100%">
+            <el-option label="全部" value="all" />
+            <el-option label="成功" value="success" />
+            <el-option label="失败" value="error" />
+            <el-option label="限流 429" value="429" />
+          </el-select>
         </div>
       </div>
     </div>
@@ -393,7 +392,7 @@ onMounted(async () => {
     <div class="card">
       <div class="ch pad">
         <h2>慢调用 Top 5</h2>
-        <span class="hint">近 24h · 按平均耗时降序</span>
+        <span class="hint">近 {{ rangeLabel }} · 按平均耗时降序</span>
         <div class="r">平均 / 最大 / 次数</div>
       </div>
       <table>
@@ -429,7 +428,7 @@ onMounted(async () => {
             </td>
           </tr>
           <tr v-if="!slow.length">
-            <td colspan="6"><div class="empty">近 24h 没有慢调用记录</div></td>
+            <td colspan="6"><div class="empty">近 {{ rangeLabel }} 没有慢调用记录</div></td>
           </tr>
         </tbody>
       </table>

@@ -148,26 +148,25 @@ async function onDelete(row: ToolRow) {
       </div>
       <div class="acts">
         <input v-model="keyword" class="inp" placeholder="搜索工具名 / 描述" style="width: 180px" />
-        <select v-model="serviceFilter" class="inp" style="width: 160px">
-          <option value="">服务：全部</option>
-          <option v-for="s in services" :key="s.name" :value="s.name">{{ s.name }}</option>
-        </select>
-        <select v-model="enabledOnly" class="inp" style="width: 120px">
-          <option value="all">状态：全部</option>
-          <option value="enabled">已启用</option>
-          <option value="disabled">已停用</option>
-        </select>
-        <select v-model="descFilter" class="inp" style="width: 130px" :title="`共 ${incompleteCount} 个工具描述待完善`">
-          <option value="all">描述：全部</option>
-          <option value="incomplete">描述：待完善</option>
-          <option value="complete">描述：已完整</option>
-        </select>
+        <el-select v-model="serviceFilter" style="width: 160px">
+          <el-option label="服务：全部" value="" />
+          <el-option v-for="s in services" :key="s.name" :label="s.name" :value="s.name" />
+        </el-select>
+        <el-select v-model="enabledOnly" style="width: 120px">
+          <el-option label="状态：全部" value="all" />
+          <el-option label="已启用" value="enabled" />
+          <el-option label="已停用" value="disabled" />
+        </el-select>
+        <el-select v-model="descFilter" style="width: 130px" :title="`共 ${incompleteCount} 个工具描述待完善`">
+          <el-option label="描述：全部" value="all" />
+          <el-option label="描述：待完善" value="incomplete" />
+          <el-option label="描述：已完整" value="complete" />
+        </el-select>
         <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '刷新' }}</button>
         <button v-perm="'developer'" class="btn" type="button" @click="router.push('/apidoc')">从接口来源导入</button>
-        <select v-model="createTarget" class="inp" style="width: 150px" @change="onCreateIn(createTarget)">
-          <option value="">新建工具到服务…</option>
-          <option v-for="s in services" :key="s.name" :value="s.name">{{ s.name }}</option>
-        </select>
+        <el-select v-model="createTarget" placeholder="新建工具到服务…" style="width: 150px" @change="onCreateIn">
+          <el-option v-for="s in services" :key="s.name" :label="s.name" :value="s.name" />
+        </el-select>
       </div>
     </div>
 

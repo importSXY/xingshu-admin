@@ -48,6 +48,14 @@ const endpoint = ref({
   port: 80
 })
 
+/**
+ * 导出路径只对「代理已有 MCP 服务」有意义，而新建流程固定是 HTTP 转 MCP，填了也没有消费方。
+ * 因此仅在编辑、且存量声明里本来就带 remoteServerConfig.exportPath 时露出这一行，
+ * 避免新建时出现一个永远该留空的输入框误导用户。
+ */
+const exportPathInitiallySet = ref(false)
+const showExportPath = computed(() => exportPathInitiallySet.value)
+
 /** 传输协议默认端口：http→80，https→443 */
 const defaultPort = (p: string) => (p === 'https' ? 443 : 80)
 
@@ -200,11 +208,13 @@ onMounted(async () => {
     if (d.endpointSpec) {
       // Nacos 官方结构：endpointSpec = { type, data: {...} }
       const data = d.endpointSpec.data ?? {}
+      const existingExportPath = d.remoteServerConfig?.exportPath ?? ''
+      exportPathInitiallySet.value = !!existingExportPath
       endpoint.value = {
         type: d.endpointSpec.type,
         transportProtocol:
           data.transportProtocol || (d.protocol === 'https' ? 'https' : 'http'),
-        exportPath: d.remoteServerConfig?.exportPath ?? '',
+        exportPath: existingExportPath,
         namespaceId: data.namespaceId ?? '',
         groupName: data.groupName ?? 'DEFAULT_GROUP',
         serviceName: data.serviceName ?? '',
@@ -426,7 +436,10 @@ const endpointSummary = computed(() =>
           <el-input v-model="form.bizDesc" type="textarea" :rows="3" placeholder="服务用途、归属域、上下游" />
         </el-form-item>
         <el-form-item label="标签">
-          <el-select v-model="form.tags" multiple filterable allow-create default-first-option placeholder="回车创建标签" style="width: 100%" />
+          <!-- 用 el-input-tag：select + allow-create 会带出一个永远空着的下拉面板，
+               视觉上是「输入框套输入框」的两层边框，且没有任何候选项可点 -->
+          <el-input-tag v-model="form.tags" placeholder="输入后回车添加标签" style="width: 100%" />
+          <p class="form-tip">回车添加，点标签上的 × 删除</p>
         </el-form-item>
         <el-form-item label="网关分组">
           <el-input v-model="form.serverGroup" placeholder="default" class="mono-input" style="width: 240px" />
@@ -447,21 +460,24 @@ const endpointSummary = computed(() =>
         <span class="hint">REF 走 Nacos 命名服务，DIRECT 仅调试</span>
       </div>
       <el-form label-width="110px" style="max-width: 720px">
-        <!-- 远程服务配置（对齐 Nacos 控制台：HTTP 转 MCP + 传输协议 + 导出路径） -->
-        <el-form-item label="HTTP 转 MCP">
-          <el-switch :model-value="true" disabled />
-          <p class="form-tip">本网关将 HTTP 服务转化为 MCP，等价 Nacos 控制台开启该开关</p>
-        </el-form-item>
+        <!-- 远程服务配置（对齐 Nacos 控制台：传输协议 + 导出路径）
+             不设「HTTP 转 MCP」开关：本网关固定把 HTTP 服务转成 MCP（等价控制台该开关常开），
+             开关写死为 true 且不可操作，只会让人以为可以关掉。 -->
         <el-form-item label="传输协议" required>
           <el-select v-model="endpoint.transportProtocol" style="width: 200px">
             <el-option label="HTTP" value="http" />
             <el-option label="HTTPS" value="https" />
           </el-select>
-          <p class="form-tip">后端服务的传输协议，写入 endpoint data 的 transportProtocol</p>
+          <p class="form-tip">
+            后端服务的传输协议，写入 endpoint data 的 transportProtocol；本网关固定按 HTTP→MCP 转换
+          </p>
         </el-form-item>
-        <el-form-item label="导出路径">
-          <el-input v-model="endpoint.exportPath" placeholder="留空（HTTP 转 MCP 无需填写）" class="mono-input" style="width: 280px" />
-          <p class="form-tip">remoteServerConfig.exportPath，仅代理已有 MCP 服务时需要；HTTP 转 MCP 留空（与 Nacos 控制台一致）</p>
+        <el-form-item v-if="showExportPath" label="导出路径">
+          <el-input v-model="endpoint.exportPath" placeholder="如 /mcp" class="mono-input" style="width: 280px" />
+          <p class="form-tip">
+            remoteServerConfig.exportPath：后端 MCP Server 暴露端点的路径部分（协议+实例地址在这里拼出完整 URL），
+            仅代理已有 MCP 服务时使用
+          </p>
         </el-form-item>
 
         <el-form-item label="绑定方式" required>
@@ -603,6 +619,15 @@ const endpointSummary = computed(() =>
 .step-body {
   max-width: none;
   margin: 0;
+}
+
+/* el-input-tag 内部生成的是 primary 类型 el-tag，暗色下浅蓝底非常扎眼；
+ * 统一成中性灰底，与列表页标签样式一致 */
+:deep(.el-input-tag .el-tag) {
+  --el-tag-bg-color: var(--bg-subtle);
+  --el-tag-border-color: var(--border-default);
+  --el-tag-text-color: var(--text-primary);
+  --el-tag-hover-color: var(--bg-elevated);
 }
 .instance-editor {
   width: 100%;

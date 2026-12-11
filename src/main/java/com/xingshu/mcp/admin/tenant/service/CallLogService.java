@@ -129,19 +129,19 @@ public class CallLogService {
         return latest;
     }
 
-    /** 慢调用 Top N（PRD L-9：平均 + 最大 + 次数）。 */
-    public List<TenantModels.SlowCallView> slowCalls(int hours, int limit) {
-        int window = Math.max(1, Math.min(24 * 30, hours));
+    /** 慢调用 Top N（PRD L-9：平均 + 最大 + 次数）。窗口按分钟计算，与页面时间范围对齐。 */
+    public List<TenantModels.SlowCallView> slowCalls(int minutes, int limit) {
+        int window = Math.max(1, Math.min(24 * 60 * 30, minutes));
         int top = Math.max(1, Math.min(50, limit));
-        return callLogMapper.selectSlowCalls(LocalDateTime.now().minusHours(window), top).stream()
+        return callLogMapper.selectSlowCalls(LocalDateTime.now().minusMinutes(window), top).stream()
                 .map(CallLogService::toSlowView)
                 .toList();
     }
 
-    /** 指标卡：窗口内总量 / 被拦截 / 429。 */
-    public TenantModels.CallStatsView stats(int hours) {
-        int window = Math.max(1, Math.min(24 * 30, hours));
-        CallStatsRow row = callLogMapper.selectStats(LocalDateTime.now().minusHours(window));
+    /** 指标卡：窗口内总量 / 被拦截 / 429。窗口按分钟计算，15 分钟等短窗口不再被抬到 1 小时。 */
+    public TenantModels.CallStatsView stats(int minutes) {
+        int window = Math.max(1, Math.min(24 * 60 * 30, minutes));
+        CallStatsRow row = callLogMapper.selectStats(LocalDateTime.now().minusMinutes(window));
         TenantModels.CallStatsView view = new TenantModels.CallStatsView();
         if (row != null) {
             view.setTotal(row.getTotal() == null ? 0 : row.getTotal());
