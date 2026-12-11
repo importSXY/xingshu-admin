@@ -18,8 +18,6 @@ xingshu:
   auth:
     bootstrap:
       password: ${BOOTSTRAP_ADMIN_PASSWORD:admin123456}
-  gateway:
-    internal-token: ${GATEWAY_INTERNAL_TOKEN:dev-internal-token}
   yapi:
     aes-key: ${YAPI_AES_KEY:dev-only-insecure-yapi-aes-key}
   nacos:

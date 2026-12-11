@@ -4,7 +4,8 @@ import lombok.Getter;
 
 /**
  * 错误码段约定（03 篇 §8）：
- * 1xxx 认证/权限；2xxx Nacos 交互；3xxx 接口文档来源（YApi / OpenAPI）；4xxx 校验；5xxx 网关实例；9999 系统兜底。
+ * 1xxx 认证/权限；2xxx Nacos 交互；3xxx 接口文档来源（YApi / OpenAPI）；4xxx 校验；5xxx 网关实例；
+ * 6xxx AI 辅助；9999 系统兜底。
  */
 @Getter
 public enum ErrorCode {
@@ -47,6 +48,11 @@ public enum ErrorCode {
     GATEWAY_INSTANCE_NOT_FOUND(5001, "网关实例不存在"),
     GATEWAY_UNREACHABLE(5002, "网关实例不可达"),
     DEBUG_SESSION_ERROR(5010, "调试会话建立失败"),
+
+    // ---- 6xxx AI 辅助 ----
+    AI_UNAVAILABLE(6000, "AI 辅助未启用"),
+    AI_CALL_FAILED(6001, "AI 调用失败"),
+    AI_TIMEOUT(6002, "AI 调用超时"),
 
     // ---- 系统 ----
     SYSTEM_ERROR(9999, "系统内部错误");

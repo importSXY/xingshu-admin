@@ -106,6 +106,8 @@ CREATE TABLE IF NOT EXISTS `gateway_instances` (
     `base_url`   VARCHAR(256) NOT NULL COMMENT '实例地址，如 http://10.x.x.x:8080',
     `env_tag`    VARCHAR(32)  NOT NULL DEFAULT '' COMMENT '环境标签：test/prod',
     `status`     VARCHAR(16)  NOT NULL DEFAULT 'ENABLED' COMMENT '手动标记：ENABLED/DISABLED',
+    `internal_token_cipher` VARCHAR(512) NOT NULL DEFAULT '' COMMENT '内部令牌密文（AES-256-GCM，Base64）',
+    `internal_token_hint`   VARCHAR(8)   NOT NULL DEFAULT '' COMMENT '令牌指纹（明文末 4 位）',
     `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
@@ -293,3 +295,46 @@ CREATE TABLE IF NOT EXISTS `gateway_call_logs` (
     KEY `idx_call_result_time` (`result_code`, `called_at`),
     KEY `idx_call_request` (`request_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT ='MCP 调用明细';
+
+-- -------------------------------------------------------------
+-- 工具结构化描述：保存工具时拼装成 tools[].description 写回 Nacos
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `tool_descriptions` (
+    `id`           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `service_name` VARCHAR(128) NOT NULL COMMENT 'MCP 服务名（Nacos 侧 name）',
+    `tool_name`    VARCHAR(128) NOT NULL COMMENT '工具名（Nacos tools[].name）',
+    `audience`     VARCHAR(200) NOT NULL DEFAULT '' COMMENT '做什么（必填，短句）',
+    `when_to_use`  VARCHAR(500) NOT NULL DEFAULT '' COMMENT '何时用',
+    `returns`      VARCHAR(500) NOT NULL DEFAULT '' COMMENT '返回什么',
+    `cautions`     VARCHAR(500) NOT NULL DEFAULT '' COMMENT '前置条件 / 注意事项',
+    `source`       VARCHAR(16)  NOT NULL DEFAULT 'manual' COMMENT '来源：manual/apidoc/ai',
+    `created_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_tool_desc` (`service_name`, `tool_name`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT ='工具结构化描述';
+
+-- -------------------------------------------------------------
+-- AI 建议留存（upgrade-10）：一次调用一行，前端采纳/忽略时回写状态，
+-- input_digest 命中已采纳记录时直接复用，不重复调用模型。平台私有表。
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `ai_suggestions` (
+    `id`              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `scene`           VARCHAR(32)  NOT NULL COMMENT '场景：toolName/paramDesc/templateRepair',
+    `target_type`     VARCHAR(32)  NOT NULL DEFAULT '' COMMENT '目标类型：import-draft/tool',
+    `target_id`       VARCHAR(191) NOT NULL DEFAULT '' COMMENT '目标标识（草稿 id / 工具名）',
+    `service_name`    VARCHAR(128) NOT NULL DEFAULT '' COMMENT 'MCP 服务名',
+    `tool_name`       VARCHAR(128) NOT NULL DEFAULT '' COMMENT '工具名',
+    `input_digest`    CHAR(64)     NOT NULL COMMENT '规范化输入的 SHA-256',
+    `suggestion_json` MEDIUMTEXT   NULL COMMENT '建议结果（最终态，不含模型原始输出）',
+    `provider`        VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '实现标识',
+    `model`           VARCHAR(128) NOT NULL DEFAULT '' COMMENT '模型名',
+    `status`          VARCHAR(16)  NOT NULL DEFAULT 'pending' COMMENT 'pending/applied/dismissed',
+    `created_by`      VARCHAR(128) NOT NULL DEFAULT '' COMMENT '发起人',
+    `created_at`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `applied_at`      DATETIME     NULL COMMENT '采纳时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_ai_digest` (`scene`, `input_digest`, `status`),
+    KEY `idx_ai_scene_time` (`scene`, `created_at`),
+    KEY `idx_ai_service` (`service_name`, `created_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT ='AI 建议留存';

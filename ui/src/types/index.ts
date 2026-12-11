@@ -202,10 +202,29 @@ export interface ToolDefinition {
   enabled?: boolean
   argsPosition?: Record<string, ArgPosition>
   templates?: ToolTemplates
+  /** 结构化描述：非空时由后端拼装覆盖 description */
+  descriptionParts?: ToolDescriptionParts
   /** 草稿态：未发布 */
   draft?: boolean
   /** 网关运行时注册名 {serviceName}_tools_{toolName} */
   runtimeName?: string
+}
+
+/**
+ * 工具结构化描述片段。
+ * 存结构而非成品文本，便于编辑态回显与后续 AI 优化；拼装规则在后端 ToolDescriptionService。
+ */
+export interface ToolDescriptionParts {
+  /** 做什么（必填，短句） */
+  audience?: string
+  /** 何时用 */
+  whenToUse?: string
+  /** 返回什么 */
+  returns?: string
+  /** 前置条件 / 注意事项 */
+  cautions?: string
+  /** 来源：manual / apidoc / ai，仅后端回填（只读） */
+  source?: string
 }
 
 /** 后端扁平工具模型（ToolUpsertRequest / 工具详情返回） */
@@ -215,6 +234,7 @@ export interface ToolFlatModel {
   inputSchema?: JsonSchema
   enabled?: boolean
   requestTemplate?: RequestTemplate
+  descriptionParts?: ToolDescriptionParts
 }
 
 export type ArgPosition = 'query' | 'path' | 'header' | 'cookie' | 'body'
@@ -373,6 +393,8 @@ export interface DraftTool {
   description?: string
   inputSchema?: JsonSchema
   requestTemplate?: RequestTemplate
+  /** 结构化描述：导入时「做什么」预填接口标题，其余待人工补齐 */
+  descriptionParts?: ToolDescriptionParts
   _unmapped?: Record<string, unknown>
 }
 
@@ -403,8 +425,19 @@ export interface GatewayInstance {
   envTag?: 'TEST' | 'PROD'
   /** CRUD 状态：ENABLED / DISABLED */
   status?: 'ENABLED' | 'DISABLED'
+  /** 是否已登记内部令牌（明文永不返回） */
+  hasToken?: boolean
+  /** 令牌指纹：明文末 4 位，仅用于辨识是否更换过 */
+  internalTokenHint?: string
   createdAt?: string
   updatedAt?: string
+}
+
+/** 实例连通性探测结果（POST /gateway-instances/test-connection） */
+export interface InstanceProbeResult {
+  ok: boolean
+  latencyMs: number
+  message: string
 }
 
 /** 监控实例运行态（monitor/instances 返回） */

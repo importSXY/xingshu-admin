@@ -390,11 +390,15 @@ watch(instanceId, () => {
         </div>
       </div>
       <div class="acts">
-        <select v-model="instanceId" class="inp" style="width: 176px">
-          <option v-for="i in app.instances" :key="i.id" :value="i.id" :disabled="i.status === 'DISABLED'">
-            {{ i.name }}{{ i.status === 'DISABLED' ? '（停用）' : '' }}
-          </option>
-        </select>
+        <el-select v-model="instanceId" style="width: 176px" placeholder="选择实例">
+          <el-option
+            v-for="i in app.instances"
+            :key="i.id"
+            :label="`${i.name}${i.status === 'DISABLED' ? '（停用）' : ''}`"
+            :value="i.id"
+            :disabled="i.status === 'DISABLED'"
+          />
+        </el-select>
         <div class="seg">
           <button type="button" class="on">tools/call</button>
           <button type="button" disabled title="后端未暴露 tools/list 代理，工具清单由调试接口返回">tools/list</button>

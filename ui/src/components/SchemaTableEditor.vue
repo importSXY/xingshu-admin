@@ -57,6 +57,17 @@ function coerceExample(raw: string, type: JsonSchemaType): unknown {
 
 watch(rows, () => emit('update:modelValue', rowsToSchema(rows.value)), { deep: true })
 
+// 父级程序化改写 schema（如 AI 补全描述）后回显到行；内容一致就不动，避免与上面的 emit 形成回环
+watch(
+  () => props.modelValue,
+  (v) => {
+    const next = schemaToRows(v)
+    if (JSON.stringify(next) === JSON.stringify(rows.value)) return
+    rows.value = next
+  },
+  { deep: true }
+)
+
 function addRow() {
   rows.value.push({ name: '', type: 'string', required: false, description: '', example: '' })
 }

@@ -57,6 +57,7 @@ function toFlatModel(t: ToolDefinition): ToolFlatModel {
     description: t.description,
     inputSchema: t.inputSchema,
     enabled: t.enabled,
+    descriptionParts: t.descriptionParts,
     requestTemplate: requestTemplate as ToolFlatModel['requestTemplate']
   }
 }
@@ -69,7 +70,8 @@ export function fromFlatModel(f: ToolFlatModel): ToolDefinition {
       name: f.name,
       description: f.description,
       inputSchema: f.inputSchema,
-      enabled: f.enabled
+      enabled: f.enabled,
+      descriptionParts: f.descriptionParts
     }
   }
   // 从 requestTemplate 中提取 argsPosition / responseTemplate / errorResponseTemplate
@@ -94,6 +96,7 @@ export function fromFlatModel(f: ToolFlatModel): ToolDefinition {
     description: f.description,
     inputSchema: f.inputSchema,
     enabled: f.enabled,
+    descriptionParts: f.descriptionParts,
     argsPosition,
     templates
   }

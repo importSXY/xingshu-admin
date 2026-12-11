@@ -96,6 +96,24 @@ html.dark .el-button.is-text.el-button--primary {
   --el-select-border-color: var(--border-control);
 }
 
+/* el-input-tag 的描边不吃 --el-input-* 变量，走的是通用 --el-border-color（1.35:1 细纹）
+ * 与默认主色，会和旁边输入框明显不齐，这里按控件规范对齐到 3:1 / accent-text */
+.el-input-tag {
+  box-shadow: 0 0 0 1px var(--border-control) inset;
+}
+.el-input-tag.is-hovering:not(.is-focused) {
+  box-shadow: 0 0 0 1px var(--text-tertiary) inset;
+}
+.el-input-tag.is-focused {
+  box-shadow: 0 0 0 1px var(--accent-text) inset;
+}
+
+/* InputTag 内部是裸的原生 input，会命中 global.scss 的 :focus-visible 2px 外环，
+ * 于是容器描边 + input 外环 = 双层框。聚焦反馈已由 .el-input-tag.is-focused 承担。 */
+.el-input-tag__input:focus-visible {
+  outline: none;
+}
+
 /* ===== 逐组件微调 ===== */
 
 /* 表格：裸铺在纸面上，靠发丝线分区。

@@ -14,6 +14,8 @@ import com.xingshu.mcp.admin.nacos.model.NacosMcpModels.ToolSpecification;
 import com.xingshu.mcp.admin.service.EndpointSpecResolver;
 import com.xingshu.mcp.admin.service.TemplateShape;
 import com.xingshu.mcp.admin.service.TemplateValidator;
+import com.xingshu.mcp.admin.service.ToolDescriptionService;
+import com.xingshu.mcp.admin.service.dto.ServiceModels.ToolDescriptionParts;
 import com.xingshu.mcp.admin.service.dto.TemplateValidateModels.ValidateResult;
 import com.xingshu.mcp.admin.spi.ApiDocSource;
 import com.xingshu.mcp.admin.spi.McpRegistry;
@@ -48,6 +50,7 @@ public class ApiDocImportService {
     private final McpRegistry mcpRegistry;
     private final EndpointSpecResolver endpointSpecResolver;
     private final TemplateValidator templateValidator;
+    private final ToolDescriptionService toolDescriptionService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
@@ -176,6 +179,8 @@ public class ApiDocImportService {
         List<String> overridden = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
         List<String> failed = new ArrayList<>();
+        // 结构化描述随工具一起落库，Nacos 更新成功后再写，避免脏数据
+        Map<String, ToolDescriptionParts> partsToSave = new LinkedHashMap<>();
 
         for (Map<String, Object> draftTool : draftTools) {
             String toolName = String.valueOf(draftTool.get("name"));
@@ -191,9 +196,12 @@ public class ApiDocImportService {
                     continue;
                 }
 
+                ToolDescriptionParts parts = partsOf(draftTool);
+                String composed = toolDescriptionService.compose(parts);
                 Tool tool = new Tool();
                 tool.setName(toolName);
-                tool.setDescription(String.valueOf(draftTool.getOrDefault("description", "")));
+                tool.setDescription(composed != null ? composed
+                        : String.valueOf(draftTool.getOrDefault("description", "")));
                 tool.setInputSchema(inputSchema);
                 ToolMeta meta = new ToolMeta();
                 meta.setEnabled(true);
@@ -213,6 +221,9 @@ public class ApiDocImportService {
                     ts.getToolsMeta().put(toolName, meta);
                     success.add(toolName);
                 }
+                if (parts != null) {
+                    partsToSave.put(toolName, parts);
+                }
             } catch (BizException e) {
                 failed.add(toolName + ": " + e.getMessage());
             }
@@ -220,6 +231,8 @@ public class ApiDocImportService {
 
         if (!success.isEmpty() || !overridden.isEmpty()) {
             mcpRegistry.update(buildServerSpec(detail), ts, endpointSpecResolver.requireForUpdate(detail), true);
+            partsToSave.forEach((tool, parts) ->
+                    toolDescriptionService.save(targetMcpService, tool, parts, "apidoc"));
         }
         draft.setStatus(ImportDraft.STATUS_PUBLISHED);
         draft.setTargetMcpService(targetMcpService);
@@ -279,6 +292,15 @@ public class ApiDocImportService {
             }
         }
         return -1;
+    }
+
+    /** 草稿里的结构化描述片段，缺省返回 null（回退到成品 description）。 */
+    private ToolDescriptionParts partsOf(Map<String, Object> draftTool) {
+        Object raw = draftTool.get("descriptionParts");
+        if (!(raw instanceof Map<?, ?>)) {
+            return null;
+        }
+        return objectMapper.convertValue(raw, ToolDescriptionParts.class);
     }
 
     private com.xingshu.mcp.admin.nacos.model.NacosMcpModels.ServerSpecification buildServerSpec(McpServerDetail d) {

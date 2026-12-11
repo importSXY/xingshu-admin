@@ -93,6 +93,15 @@
     background: var(--c-selected);
     color: var(--c-text);
   }
+  /* 未实现的方法（tools/list、resources）是禁用占位，必须有可感知的视觉区分，
+     否则鼠标仍是手型、仍有 hover，点下去毫无反应会被当成 bug */
+  .seg button:disabled,
+  .seg button:disabled:hover {
+    cursor: not-allowed;
+    color: var(--c-muted);
+    background: transparent;
+    opacity: 0.45;
+  }
 
   .btn {
     border: 1px solid var(--c-line);
@@ -554,7 +563,6 @@
     gap: 16px;
     padding: 9px 15px;
     overflow-x: auto;
-    scrollbar-width: thin;
   }
   .inst-row .it {
     font-family: var(--font-mono);
@@ -595,7 +603,16 @@
   /* 列多的表在窄屏会撑破卡片、把最后几列裁掉：用滚动容器兜住，不要裁切 */
   .tblwrap {
     overflow-x: auto;
-    scrollbar-width: thin;
+  }
+  /* Chrome 下写了 scrollbar-width 会让 ::-webkit-scrollbar 失效，退回系统原生滚动条；
+     这里只给不支持该伪元素的 Firefox 兜底，细轨 + 主题色 */
+  @supports not selector(::-webkit-scrollbar) {
+    .tblwrap,
+    .inst-row,
+    .chain {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklab, var(--text-tertiary) 55%, transparent) transparent;
+    }
   }
   /* 列很多且右侧还要放详情面板时，收紧内边距 + 长工具名省略，尽量在可视区内容纳全部列 */
   .table-fit th,
@@ -745,14 +762,68 @@
   .inp:focus {
     border-color: var(--accent);
   }
-  select.inp {
+  /* Element 下拉默认 14px 无衬线，和同一行的 .inp（12px 等宽）差一号；工具栏与筛选区统一到 .inp 的字形 */
+  .acts > .el-select,
+  .fbar > .el-select,
+  .field > .el-select {
+    --el-font-size-base: var(--fs-xs);
+  }
+  .acts > .el-select .el-select__wrapper,
+  .fbar > .el-select .el-select__wrapper,
+  .field > .el-select .el-select__wrapper {
+    font-family: var(--font-mono);
+  }
+
+  /* ---------- 单选 ----------
+   * 原生 radio 跟随系统配色（浅色环 + 系统蓝实心），与页面的中性描边/accent 不一致，
+   * 这里用 appearance:none 重画：1px 描边圆环 + 选中时 accent 实心点。
+   * 注：会盖掉 .field label 的下边距与弱化色，选项文字要比字段名更实。 */
+  .radio-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 18px;
+    padding-top: 5px;
+  }
+  .radio-row > label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    line-height: 1.4;
+    color: var(--c-text);
+    cursor: pointer;
+    user-select: none;
+  }
+  .radio-row input[type='radio'] {
     appearance: none;
-    background-image: linear-gradient(45deg, transparent 50%, var(--c-dim) 50%),
-      linear-gradient(135deg, var(--c-dim) 50%, transparent 50%);
-    background-position: calc(100% - 13px) 52%, calc(100% - 9px) 52%;
-    background-size: 4px 4px, 4px 4px;
-    background-repeat: no-repeat;
-    padding-right: 22px;
+    flex: none;
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--c-line);
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+    transition: border-color 0.12s ease;
+  }
+  .radio-row input[type='radio']:hover {
+    border-color: var(--c-muted);
+  }
+  .radio-row input[type='radio']:checked {
+    border-color: var(--accent);
+    background-image: radial-gradient(circle, var(--accent) 0 2.5px, transparent 3px);
+  }
+  .radio-row input[type='radio']:focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--accent) 45%, transparent);
+    outline-offset: 2px;
+  }
+  .radio-row input[type='radio']:disabled {
+    border-color: var(--c-line);
+    cursor: not-allowed;
   }
 
   /* ---------- 配额条 ---------- */
@@ -798,7 +869,6 @@
     flex-wrap: nowrap;
     overflow-x: auto;
     gap: 0;
-    scrollbar-width: thin;
   }
   .chain .n {
     border: 1px solid var(--c-line);

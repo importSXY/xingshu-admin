@@ -3,6 +3,7 @@ package com.xingshu.mcp.admin.debug;
 import com.xingshu.mcp.admin.common.BizException;
 import com.xingshu.mcp.admin.common.ErrorCode;
 import com.xingshu.mcp.admin.system.entity.GatewayInstance;
+import com.xingshu.mcp.admin.system.service.InstanceTokenService;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
@@ -46,13 +47,13 @@ public class McpClientManager implements DisposableBean {
     private static final long FAILURE_BACKOFF_MS = 3_000L;
 
     private final long callTimeoutMs;
-    private final String internalToken;
+    private final InstanceTokenService tokenService;
     private final Map<ClientKey, ClientHolder> clients = new ConcurrentHashMap<>();
 
     public McpClientManager(@Value("${xingshu.debug.call-timeout-ms:35000}") long callTimeoutMs,
-            @Value("${xingshu.gateway.internal-token:}") String internalToken) {
+            InstanceTokenService tokenService) {
         this.callTimeoutMs = callTimeoutMs;
-        this.internalToken = internalToken == null ? "" : internalToken.trim();
+        this.tokenService = tokenService;
     }
 
     /**
@@ -124,10 +125,11 @@ public class McpClientManager implements DisposableBean {
      * @param force true 表示本次重建由调用失败触发的重试，跳过失败冷却
      */
     private McpSyncClient create(ClientHolder holder, GatewayInstance instance, String endpoint, boolean force) {
+        String internalToken = tokenService.tokenOf(instance);
         if (internalToken.isEmpty()) {
             throw new BizException(ErrorCode.DEBUG_SESSION_ERROR,
-                    "调试通道未配置内部令牌（xingshu.gateway.internal-token / GATEWAY_INTERNAL_TOKEN），"
-                            + "请求会被网关鉴权拒绝；请与网关 xingshu.mcp.gateway.internal-token 保持一致");
+                    "实例 [" + instance.getName() + "] 未登记内部令牌，调试请求会被网关鉴权拒绝；"
+                            + "请在网关实例配置中填写与该网关 xingshu.mcp.gateway.internal-token 一致的值");
         }
         long now = System.currentTimeMillis();
         if (!force && holder.lastFailureAt > 0 && now - holder.lastFailureAt < FAILURE_BACKOFF_MS) {
@@ -181,7 +183,7 @@ public class McpClientManager implements DisposableBean {
                 || lower.contains("forbidden")) {
             return new BizException(ErrorCode.DEBUG_SESSION_ERROR,
                     "网关拒绝调试通道 [" + instance.getBaseUrl() + "]: " + detail
-                            + "；请核对管理端 GATEWAY_INTERNAL_TOKEN 与网关 xingshu.mcp.gateway.internal-token 是否一致");
+                            + "；请核对实例 " + instance.getName() + " 登记的令牌与该网关 xingshu.mcp.gateway.internal-token 是否一致");
         }
         return new BizException(ErrorCode.DEBUG_SESSION_ERROR,
                 "调试会话失败 [" + instance.getBaseUrl() + "]: " + detail);

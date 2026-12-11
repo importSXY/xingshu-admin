@@ -3,26 +3,25 @@ package com.xingshu.mcp.admin.tenant.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xingshu.mcp.admin.auth.AuthResponses;
 import com.xingshu.mcp.admin.common.ErrorCode;
+import com.xingshu.mcp.admin.system.service.InstanceTokenService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 
 /**
- * 网关 → 管理端内部接口的共享令牌校验（{@code /internal/**}）。
+ * 网关 → 管理端内部接口的令牌校验（{@code /internal/**}）。
  *
- * <p>不依赖 JWT：网关侧没有平台账号，只用部署时约定的 {@code xingshu.gateway.internal-token}。
- * 未配置令牌时一律拒绝（fail-closed），避免误把内部接口裸奔到公网。</p>
+ * <p>令牌由各网关在自身配置文件里自定义，管理端按实例登记，所以请求头只有令牌、没有来源标识：
+ * 校验方式是「与全部实例令牌指纹比对，任一命中即放行」，从而一套管理端能接收多把不同令牌的网关上报。
+ * 库中没有任何令牌时一律拒绝（fail-closed），避免内部接口裸奔。</p>
  */
 @Slf4j
 @Component
@@ -32,9 +31,7 @@ public class InternalTokenFilter extends OncePerRequestFilter {
     public static final String HEADER = "X-Internal-Token";
 
     private final ObjectMapper objectMapper;
-
-    @Value("${xingshu.gateway.internal-token:}")
-    private String internalToken;
+    private final InstanceTokenService tokenService;
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -44,16 +41,9 @@ public class InternalTokenFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
-        if (!StringUtils.hasText(internalToken)) {
-            log.warn("收到内部调用但未配置 xingshu.gateway.internal-token，已拒绝: {}", request.getRequestURI());
-            AuthResponses.write(response, objectMapper, HttpServletResponse.SC_UNAUTHORIZED,
-                    ErrorCode.UNAUTHORIZED);
-            return;
-        }
         String provided = request.getHeader(HEADER);
-        if (provided == null || !MessageDigest.isEqual(
-                provided.getBytes(StandardCharsets.UTF_8), internalToken.getBytes(StandardCharsets.UTF_8))) {
-            log.warn("内部令牌不匹配: remote={}, uri={}", request.getRemoteAddr(), request.getRequestURI());
+        if (!StringUtils.hasText(provided) || !tokenService.matches(provided)) {
+            log.warn("内部调用令牌校验失败: remote={}, uri={}", request.getRemoteAddr(), request.getRequestURI());
             AuthResponses.write(response, objectMapper, HttpServletResponse.SC_UNAUTHORIZED,
                     ErrorCode.UNAUTHORIZED);
             return;

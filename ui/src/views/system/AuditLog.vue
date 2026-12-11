@@ -17,7 +17,7 @@ const rows = ref<AuditLog[]>([])
 const total = ref(0)
 const loadError = ref('')
 
-const query = reactive<AuditQuery>({ pageNo: 1, pageSize: 20 })
+const query = reactive<AuditQuery>({ pageNo: 1, pageSize: 20, targetType: '' })
 const resultFilter = ref<'all' | 'SUCCESS' | 'FAIL'>('all')
 const category = ref<'all' | 'config' | 'key' | 'login'>('all')
 const timeRange = ref<'1h' | '24h' | '7d' | '30d'>('24h')
@@ -189,7 +189,8 @@ async function load(): Promise<void> {
   loadError.value = ''
   try {
     query.from = rangeToFrom()
-    const data = await systemApi.auditLogs(query)
+    // 「全部」在下拉里是空串，直接发出去会变成 targetType= ，这里还原成不带该条件
+    const data = await systemApi.auditLogs({ ...query, targetType: query.targetType || undefined })
     rows.value = data?.list ?? []
     total.value = data?.total ?? rows.value.length
     if (!current.value && rows.value.length) current.value = rows.value[0]
@@ -209,7 +210,7 @@ function search(): void {
 
 function resetQuery(): void {
   query.operator = undefined
-  query.targetType = undefined
+  query.targetType = ''
   query.targetId = undefined
   resultFilter.value = 'all'
   category.value = 'all'
@@ -333,12 +334,12 @@ onMounted(load)
       <div class="fbar">
         <div class="field">
           <label>时间</label>
-          <select v-model="timeRange" class="inp" @change="search">
-            <option value="1h">最近 1 小时</option>
-            <option value="24h">最近 24 小时</option>
-            <option value="7d">最近 7 天</option>
-            <option value="30d">最近 30 天</option>
-          </select>
+          <el-select v-model="timeRange" style="width: 100%" @change="search">
+            <el-option label="最近 1 小时" value="1h" />
+            <el-option label="最近 24 小时" value="24h" />
+            <el-option label="最近 7 天" value="7d" />
+            <el-option label="最近 30 天" value="30d" />
+          </el-select>
         </div>
         <div class="field">
           <label>操作人</label>
@@ -346,15 +347,15 @@ onMounted(load)
         </div>
         <div class="field">
           <label>对象类型</label>
-          <select v-model="query.targetType" class="inp" @change="search">
-            <option :value="undefined">全部</option>
-            <option value="service">服务</option>
-            <option value="tool">工具</option>
-            <option value="draft">导入草稿</option>
-            <option value="instance">网关实例</option>
-            <option value="user">用户</option>
-            <option value="api-doc-source">接口来源</option>
-          </select>
+          <el-select v-model="query.targetType" style="width: 100%" @change="search">
+            <el-option label="全部" value="" />
+            <el-option label="服务" value="service" />
+            <el-option label="工具" value="tool" />
+            <el-option label="导入草稿" value="draft" />
+            <el-option label="网关实例" value="instance" />
+            <el-option label="用户" value="user" />
+            <el-option label="接口来源" value="api-doc-source" />
+          </el-select>
         </div>
         <div class="field">
           <label>对象 ID</label>
@@ -362,11 +363,11 @@ onMounted(load)
         </div>
         <div class="field">
           <label>结果</label>
-          <select v-model="resultFilter" class="inp">
-            <option value="all">全部</option>
-            <option value="SUCCESS">成功</option>
-            <option value="FAIL">失败</option>
-          </select>
+          <el-select v-model="resultFilter" style="width: 100%">
+            <el-option label="全部" value="all" />
+            <el-option label="成功" value="SUCCESS" />
+            <el-option label="失败" value="FAIL" />
+          </el-select>
         </div>
         <div class="field" style="display: flex; align-items: flex-end; gap: 6px">
           <button type="button" class="btn pri" @click="search">筛选</button>

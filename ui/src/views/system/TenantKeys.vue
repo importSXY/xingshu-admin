@@ -521,9 +521,9 @@ onMounted(load)
         <div class="pad issue-form">
           <div class="field">
             <label>租户</label>
-            <select v-model.number="issueForm.tenantId" class="inp">
-              <option v-for="t in tenants" :key="t.id" :value="t.id">{{ t.name }}</option>
-            </select>
+            <el-select v-model="issueForm.tenantId" placeholder="选择租户" style="width: 100%">
+              <el-option v-for="t in tenants" :key="t.id" :label="t.name" :value="t.id" />
+            </el-select>
           </div>
           <div class="field">
             <label>名称</label>

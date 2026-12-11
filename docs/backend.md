@@ -99,8 +99,9 @@ flowchart TB
 src/main/java/com/xingshu/mcp/admin/
 ├── common/       统一响应 Result、错误码 ErrorCode、异常、AES 加解密、CORS、分页、脱敏
 ├── auth/         认证 SPI（local/none）、JWT 签发/校验/黑名单、Spring Security RBAC
-├── spi/          外部依赖扩展点：McpRegistry / ServiceListStore / ApiDocSource
+├── spi/          外部依赖扩展点：McpRegistry / ServiceListStore / ApiDocSource / AiAssist
 ├── audit/        @Audited 注解 + AOP 切面 + 审计查询服务
+├── ai/           AI 辅助：兼容 OpenAI 协议实现、场景开关、输出校验、建议留存与采纳率
 ├── nacos/        Nacos 3 控制台 API 封装（McpRegistry 实现）、服务清单发布（ServiceListStore 实现）
 ├── apidoc/       接口导入管线：来源配置、映射转换、草稿导入/发布
 ├── service/      MCP 服务/工具管理、模版子集校验
@@ -183,6 +184,7 @@ flowchart LR
 | MCP 注册中心 | `spi/McpRegistry` | `nacos/NacosMcpAdminClient` | `NACOS_SERVER_ADDR` |
 | 网关服务清单 | `spi/ServiceListStore` | `nacos/ServiceListPublisher` | `NACOS_SERVER_ADDR` + `service-list.*` |
 | API 文档源 | `spi/ApiDocSource` | `apidoc/YapiClient`、`apidoc/OpenApiDocClient` | 界面配置 |
+| AI 辅助 | `spi/AiAssist` | `ai/OpenAiCompatibleAiAssist`；未启用时 `ai/NoopAiAssist` | `xingshu.ai.*`（`AI_ENABLED` / `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`，配置齐全即全场景开启） |
 
 ```mermaid
 flowchart TB
@@ -300,7 +302,7 @@ flowchart LR
 | `JWT_SECRET` | 是（生产） | HS256 密钥，**≥32 字节强随机** | dev 占位值 |
 | `NACOS_SERVER_ADDR` | 否 | 控制台地址；留空即视为未配置 | `http://localhost:8848` |
 | `NACOS_USERNAME` / `NACOS_PASSWORD` | 是 | Nacos 控制台账号 | `nacos` / `nacos` |
-| `GATEWAY_INTERNAL_TOKEN` | 是 | 访问网关 `/internal/**` 的令牌 | `dev-internal-token` |
+| 网关内部令牌 | 是 | 不再走环境变量：在「系统 → 网关实例」按实例登记，各网关可用不同值 | — |
 | `YAPI_AES_KEY` | 是 | 来源凭证的 AES-256 加密口令 | dev 占位值 |
 
 ---
@@ -308,11 +310,13 @@ flowchart LR
 ## 数据库
 
 ```bash
-mysql -u root -p < ../sql/schema.sql   # 建库 + 15 张表（utf8mb4）
+mysql -u root -p < ../sql/schema.sql   # 建库 + 16 张表（utf8mb4）
 mysql -u root -p < ../sql/data.sql     # 初始化角色 admin/developer/viewer
 ```
 
-15 张表：`users`、`roles`、`user_roles`、`audit_logs`、`api_doc_sources`、`gateway_instances`、`service_bindings`、`import_drafts`、`gateway_consumer_stats`、`gateway_consumer_daily`、`gateway_tenants`、`gateway_api_keys`、`gateway_api_key_groups`、`gateway_group_limits`、`gateway_call_logs`。
+16 张表：`users`、`roles`、`user_roles`、`audit_logs`、`api_doc_sources`、`gateway_instances`、`service_bindings`、`tool_descriptions`、`import_drafts`、`gateway_consumer_stats`、`gateway_consumer_daily`、`gateway_tenants`、`gateway_api_keys`、`gateway_api_key_groups`、`gateway_group_limits`、`gateway_call_logs`。
+
+`tool_descriptions` 存工具的结构化描述四段（做什么 / 何时用 / 返回什么 / 注意事项），由 `ToolDescriptionService` 拼装后覆盖写入 Nacos 的 `tools[].description`；四段全空时回退为原始 `description`。
 
 详细字段与关系见 [管理平台 README 的数据模型](../README.md#数据模型)。
 
@@ -330,7 +334,6 @@ mvn -q clean compile -DskipTests
 export JWT_SECRET=please-change-me-to-32bytes-min-secret
 export NACOS_USERNAME=nacos
 export NACOS_PASSWORD=nacos
-export GATEWAY_INTERNAL_TOKEN=xxx
 export YAPI_AES_KEY=xxx
 mvn spring-boot:run -Dspring-boot.run.profiles=test
 ```
@@ -382,6 +385,7 @@ GET http://localhost:8081/api/v1/health
 | 用户 | `GET /api/v1/users`、`POST /api/v1/users`、`POST /api/v1/users/{id}/password`、`PUT /api/v1/users/{id}/roles` | admin |
 | 审计 | `GET /api/v1/audit-logs` | admin |
 | 实例 | `GET /api/v1/gateway-instances`（读全员）/ `POST/PUT/DELETE`（写 admin） | 见左 |
+| AI 辅助 | `POST /api/v1/ai/tool-names`、`/param-descriptions`、`/tool-description`、`/template-repair`、`POST /ai/suggestions/{id}/status`、`GET /ai/suggestions/stats` | developer+ |
 
 ### 联调注意点
 

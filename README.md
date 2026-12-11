@@ -73,6 +73,7 @@ mindmap
       上线 / 下线
     工具管理
       工具列表
+      结构化描述（做什么 / 何时用 / 返回什么 / 注意事项）
       参数 Schema 编辑
       协议转化模版
       启用 / 停用
@@ -150,7 +151,7 @@ flowchart TB
 
 **分层原则**
 
-- **事实源分离**：MCP 服务与工具的**实体**以 Nacos 为准，不落库；MySQL 只存平台**私有数据**（用户、角色、审计、来源凭证、实例、导入草稿）。
+- **事实源分离**：MCP 服务与工具的**实体**以 Nacos 为准，不落库；MySQL 只存平台**私有数据**（用户、角色、审计、来源凭证、实例、导入草稿、工具结构化描述）。
 - **SPI 解耦**：`McpRegistry`、`ServiceListStore`、`ApiDocSource` 三个接口隔离外部依赖，换注册中心或换文档源不影响业务层。
 - **降级友好**：未配置 Nacos 或文档源时，相关接口返回**可读错误码**（`2020` / `3010`）而非启动失败，前端据此隐藏入口。
 
@@ -166,9 +167,9 @@ flowchart TB
 | **服务管理** | `/service` | 服务列表、状态、协议、工具数 |
 | **创建 / 编辑服务** | `/service/create`、`/service/:name/edit` | 服务名、描述、协议、后端绑定、分组 |
 | **服务详情** | `/service/:name` | 版本、发布状态、工具清单 |
-| **工具列表** | `/tool` | 全量工具检索 |
-| **工具编辑器** | `/service/:name/tool/:tool` | 参数 Schema 表编辑器 + 转化模版（Monaco） |
-| **接口导入** | `/apidoc` | 来源配置 → 浏览接口 → 勾选 → 草稿 → 发布 |
+| **工具列表** | `/tool` | 全量工具检索，按描述完整度（已完整 / 待完善）筛选 |
+| **工具编辑器** | `/service/:name/tool/:tool` | 结构化描述四段 + 参数 Schema 表编辑器 + 转化模版（Monaco） |
+| **接口导入** | `/apidoc` | 来源配置 → 浏览接口 → 勾选 → 草稿（逐条改工具名、补描述）→ 发布 |
 | **在线调试** | `/debug` | 实时工具浏览、按 Schema 生成表单、调用回显 |
 | **租户与密钥** | `/system/tenant` | 租户 / 分组限流配置，API Key 签发 / 轮换 / 吊销 |
 | **用户管理** | `/system/user` | 用户 CRUD、角色分配、重置密码 |
@@ -255,7 +256,7 @@ flowchart TB
 ```bash
 cd xingshu-admin
 
-mysql -u root -p < sql/schema.sql   # 建库 xingshu + 15 张表
+mysql -u root -p < sql/schema.sql   # 建库 xingshu + 16 张表
 mysql -u root -p < sql/data.sql     # 初始化角色 admin / developer / viewer
 ```
 
@@ -276,8 +277,6 @@ export JWT_SECRET=please-change-me-to-a-32-byte-min-secret
 export NACOS_SERVER_ADDR=http://localhost:8848
 export NACOS_USERNAME=nacos
 export NACOS_PASSWORD=nacos
-export GATEWAY_INTERNAL_TOKEN=dev-internal-token
-
 mvn spring-boot:run -Dspring-boot.run.profiles=test
 ```
 
@@ -303,9 +302,11 @@ pnpm dev
 
 ### 4. 接入网关
 
-在「系统管理 → 网关实例」中登记网关地址（如 `http://localhost:18080`），并确保：
+在「系统管理 → 网关实例」中登记网关地址（如 `http://localhost:18080`）和该网关的内部令牌，并确保：
 
-- 管理端 `GATEWAY_INTERNAL_TOKEN` 与网关 `MCP_GATEWAY_INTERNAL_TOKEN` **完全一致**；
+- 令牌与网关配置文件里的 `xingshu.mcp.gateway.internal-token`（`MCP_GATEWAY_INTERNAL_TOKEN`）**完全一致**；
+- 令牌按实例保存：**不同网关可以配置不同的值**，因此一套管理后台能同时管理多套网关；令牌写入后只显示末 4 位，不会回显明文；
+- 保存前可点「测试连接」，用当前令牌请求一次网关指标端点，立即发现地址或令牌错误；
 - 网关可被管理端访问到 `/internal/gateway/**`；
 - 该令牌同时用于「在线调试」的 MCP 通道（`X-Internal-Token` 直通网关鉴权）：调试不需要单独签发租户 API Key，也不会因分组未授权而 403；两者不一致时调试会提示「网关拒绝调试通道」。
 
@@ -338,7 +339,6 @@ docker run -d --name admin-service \
   -e MYSQL_PASSWORD=secret \
   -e JWT_SECRET="$(openssl rand -base64 32)" \
   -e NACOS_SERVER_ADDR=http://192.168.1.10:8848 \
-  -e GATEWAY_INTERNAL_TOKEN=change-me \
   xingshu/admin-service:1.0.0
 ```
 
@@ -440,12 +440,35 @@ Nacos 3 官方镜像的强制参数（`NACOS_AUTH_TOKEN` / `NACOS_AUTH_IDENTITY_
 | `NACOS_CONSOLE_API_URL` | 分离部署时的控制台地址 | 自动推导 |
 | `NACOS_USERNAME` / `NACOS_PASSWORD` | Nacos 账号 | `nacos` / `nacos` |
 | `NACOS_AUTH_ENABLED` | Nacos 未开鉴权时置 `false` | `true` |
-| `GATEWAY_INTERNAL_TOKEN` | 网关内部令牌 | `dev-internal-token` |
-| `YAPI_AES_KEY` | 来源凭证的加密口令（内部派生 32 字节密钥） | dev 占位值 |
+| ~~`GATEWAY_INTERNAL_TOKEN`~~ | 已废弃：网关令牌改为按实例在「网关实例」页面登记 | — |
+| `YAPI_AES_KEY` | 来源凭证与实例内部令牌的加密口令（内部派生 32 字节密钥） | dev 占位值 |
 | `CORS_ALLOWED_ORIGINS` | 允许的前端来源 | `http://localhost:5173` |
 | `DB_TYPE` | MyBatis-Plus `DbType` | `MYSQL` |
+| `AI_ENABLED` | 是否启用 AI 辅助（工具名/参数描述/模版修复，配置即全开） | `false` |
+| `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | 兼容 OpenAI 协议的地址、密钥、模型 | 空 |
 
 > `NACOS_CONTEXT_PATH` 配置成 `/` 会导致登录与 Console API 全部 404。
+
+### AI 辅助（可选）
+
+导入接口时可以调用大模型把接口变成语义化工具名、给参数补描述、生成工具描述四段（做什么 / 何时用 / 返回什么 / 注意事项）、按校验错误修模版。**默认关闭**，关闭时页面上不出现任何 AI 入口，平台行为与未接入时一致。
+
+```bash
+export AI_ENABLED=true
+export AI_BASE_URL=https://api.openai.com/v1   # 也可指向内网 / 本地模型
+export AI_API_KEY=sk-xxx
+export AI_MODEL=gpt-4o-mini
+```
+
+配置齐 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` 即全部能力（工具名、参数描述、工具描述、模版修复、语义查重）一起打开，没有场景级开关。
+
+- 只支持兼容 OpenAI 协议的 `/chat/completions`，不绑定具体厂商；
+- 单次调用 `AI_TIMEOUT_MS`（默认 20s）硬超时，超时/失败时保留原工具名与描述，只提示原因，不阻断导入；
+- 发出去的内容只有接口路径、方法、标题与字段名/类型，**不含示例值与响应报文**；`AI_MASK_ENABLED=true` 时路径里的数字与 UUID 会替换成 `{id}`，模版修复时内网 host 换成 `{baseUrl}` 并在回包时还原；
+- 模型输出一律过校验：工具名不合法直接丢弃，参数描述只接受入参中出现过的参数名，与已有名字冲突自动加 `_2` 后缀并标注，工具描述「做什么」为空即整条不采用、其余段落按 `100/200/200/200` 字截断，**修复后的模版必须重跑 `TemplateValidator` 才可见**，且不允许出现 `errorResponseTemplate`；
+- 语义查重只回传输入里出现过的工具名（模型臆造的名字整条丢弃），配对去重后最多 20 条；单次最多比对 40 个草稿工具与 80 个已有工具，超出部分不比对并在结果里标注；
+- AI 只产出建议，采纳与否由人决定，写库仍走原有保存链路；
+- 每次建议落一行 `ai_suggestions`（场景、输入摘要、建议结果、采纳状态），命中「同输入且已采纳」的历史记录时直接复用，不重复调用模型；采纳率见仪表盘顶部「AI 建议」一行或 `GET /api/v1/ai/suggestions/stats`。
 
 ---
 
@@ -483,7 +506,7 @@ flowchart LR
 
 ## 数据模型
 
-15 张表，按职责分组：
+16 张表，按职责分组：
 
 ```mermaid
 erDiagram
@@ -521,6 +544,16 @@ erDiagram
         varchar backend_service_ref
         varchar server_group
         varchar owner
+    }
+    tool_descriptions {
+        bigint id PK
+        varchar service_name UK
+        varchar tool_name UK
+        varchar audience
+        varchar when_to_use
+        varchar returns
+        varchar cautions
+        varchar source
     }
     api_doc_sources {
         bigint id PK
@@ -606,14 +639,17 @@ erDiagram
 | 运行态 | `gateway_instances` | 监控轮询与调试目标，`base_url` 唯一 |
 | 消费端统计 | `gateway_consumer_stats` / `gateway_consumer_daily` | 跨网关重启的累计值（`reported_*` 作增量基线，管理端重启不重复累加）+ 按自然日趋势，保留 90 天 |
 | 业务元数据 | `service_bindings` | 与 Nacos 按 `mcp_service_name` 关联，`server_group` 决定归属分组 |
+| 工具描述 | `tool_descriptions` | 工具的结构化描述四段（做什么 / 何时用 / 返回什么 / 注意事项），保存时拼装成 `tools[].description` 下发 Nacos；`source` 标记来源（`manual` / `apidoc` / `ai`） |
 | 导入 | `api_doc_sources` / `import_drafts` | 接口文档来源（YApi / OpenAPI，凭证 AES 加密）+ 草稿（`DRAFT` → `PUBLISHED`） |
 | 调用方准入 | `gateway_tenants` / `gateway_api_keys` / `gateway_api_key_groups` / `gateway_group_limits` | 租户 → 密钥（只存 SHA-256 哈希 + 展示前缀）→ 分组授权（多对多）；分组限流总阀为可选覆盖，无记录时取该组密钥 `rpm` 之和 |
 | 调用明细 | `gateway_call_logs` | 只落 `tools/call` 与被拦截请求，含拒绝原因、耗时、租户/密钥快照，保留 90 天 |
 | 审计 | `audit_logs` | `@Audited` 切面写入，参数已脱敏 |
+| AI 建议 | `ai_suggestions` | 一次建议一行（场景 / 输入摘要 / 结果 / 采纳状态），`input_digest` 命中已采纳记录即复用；只服务统计与回溯，不参与下发 |
 
 补充说明：
 
 - `gateway_api_key_groups.group_name`、`gateway_group_limits.group_name` 对应 `service_bindings.server_group`，靠应用层约定关联、**没有外键**，改分组名要两边同步。
+- `tool_descriptions` 按 `(service_name, tool_name)` 关联 Nacos 侧工具实体，同样**没有外键**：工具实体的准绳仍是 Nacos，这张表只存平台侧的结构化描述。四段拼装后的文本是 `tools[].description` 的唯一口径，Nacos 结构与网关无需改动；四段全空时回退为原 `description`，旧调用方行为不变。
 - `gateway_call_logs.instance_id` 是网关自报的实例标识（字符串），不是 `gateway_instances.id`；实例下线后历史明细仍保留。
 - `gateway_api_keys` 轮换时旧行置 `ROTATING` 并记录 `rotated_at`，24h 宽限期内新旧密钥都可用；宽限期结束后由网关按过期处理（管理端不主动改回 `REVOKED`）。
 
@@ -628,6 +664,9 @@ erDiagram
 | `upgrade-05-remove-sso-columns.sql` | 移除 SSO 相关列，改用本地账号 |
 | `upgrade-06-auth-ratelimit.sql` | 租户 / API Key / 分组授权与限流 / 调用明细 |
 | `upgrade-07-rename-api-doc-sources.sql` | `yapi_projects` → `api_doc_sources`，`import_drafts.yapi_project_id` → `source_id` |
+| `upgrade-08-tool-descriptions.sql` | 新增 `tool_descriptions`，工具结构化描述四段 |
+| `upgrade-09-instance-internal-token.sql` | `gateway_instances` 增加加密令牌与末四位提示，替代全局环境变量 |
+| `upgrade-10-ai-suggestions.sql` | 新增 `ai_suggestions`，AI 建议留存与采纳率统计 |
 
 ---
 
@@ -648,6 +687,7 @@ erDiagram
 | `3000~3010` | 接口文档来源（含 `3010` 文档源未配置） |
 | `4000~4003` | 参数 / 模版 / 工具名 / 草稿状态校验 |
 | `5000~5010` | 网关实例 / 调试会话 |
+| `6000~6002` | AI 辅助（未启用 / 调用失败 / 超时） |
 | `9999` | 系统兜底 |
 
 | 模块 | 前缀 | 典型端点 |
@@ -655,7 +695,7 @@ erDiagram
 | 认证 | `/api/v1` | `health`、`auth/config`、`auth/login`、`auth/me`、`auth/logout`、`auth/password` |
 | 能力探测 | `/api/v1/capabilities` | 返回各 SPI 实现的 `{id, available, reason}` |
 | MCP 服务 | `/api/v1/mcp-services` | CRUD、`{name}/publish`、`/online`、`/offline` |
-| 工具 | `/api/v1/mcp-services/{name}/tools` | CRUD、`.../toggle` |
+| 工具 | `/api/v1/mcp-services/{name}/tools` | CRUD（含结构化描述 `descriptionParts`，四段拼装后写入 `tools[].description`）、`.../toggle` |
 | 模版 | `/api/v1/templates` | `validate` |
 | 接口导入 | `/api/v1/api-docs` | `sources`、`source-types`、`sources/{id}/cats`、`sources/{id}/interfaces`、`import/drafts` |
 | 调试 | `/api/v1/debug` | `{instanceId}/tools`、`{instanceId}/call` |
@@ -663,8 +703,9 @@ erDiagram
 | 用户 | `/api/v1/users` | CRUD、重置密码、分配角色 |
 | 审计 | `/api/v1/audit-logs` | 分页检索 |
 | 实例 | `/api/v1/gateway-instances` | 读全员 / 写 admin |
+| AI 辅助 | `/api/v1/ai` | `tool-names`、`param-descriptions`、`tool-description`、`template-repair`、`duplicate-check`、`suggestions/{id}/status`、`suggestions/stats`（只出建议，写库仍走原链路） |
 
-`GET /api/v1/capabilities` 是前端的入口依据：`apiDoc` 恒可用，`registry` 与 `serviceList` 取决于 Nacos 是否配置成功。
+`GET /api/v1/capabilities` 是前端的入口依据：`apiDoc` 恒可用，`registry` 与 `serviceList` 取决于 Nacos 是否配置成功，`ai` 额外返回 `scenes`（本次可用的场景列表）。
 
 ---
 
@@ -710,7 +751,7 @@ xingshu-admin/
 本项目采用 dev / prod 双 profile：
 
 - **dev（默认）**：内置弱口令/弱密钥以便一键体验，启动时打印醒目安全告警；
-- **prod**：`JWT_SECRET`、`GATEWAY_INTERNAL_TOKEN`、`YAPI_AES_KEY`、`MYSQL_PASSWORD`、`NACOS_PASSWORD`、`BOOTSTRAP_ADMIN_PASSWORD` 缺失或仍为默认值时**拒绝启动**；`AUTH_MODE=none` 与 CORS 通配 `*` 同样拒绝。
+- **prod**：`JWT_SECRET`、`YAPI_AES_KEY`、`MYSQL_PASSWORD`、`NACOS_PASSWORD`、`BOOTSTRAP_ADMIN_PASSWORD` 缺失或仍为默认值时**拒绝启动**；`AUTH_MODE=none` 与 CORS 通配 `*` 同样拒绝。网关内部令牌不参与启动校验，改为实例登记后由「测试连接」和轮询失败提示。
 
 生产部署请先阅读 [SECURITY.md](SECURITY.md)，设置 `SPRING_PROFILES_ACTIVE=prod` 并注入真实密钥。
 

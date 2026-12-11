@@ -99,19 +99,12 @@ export function lintTool(input: LintInput): LintIssue[] {
     }
   }
 
-  // ---- 响应 / 错误改写 ----
+  // ---- 响应改写 ----
   if (input.responseTemplate) {
     lintTemplateText(input.responseTemplate, 'response', 'responseTemplate', schemaKeys, issues)
   }
-  if (input.errorResponseTemplate) {
-    lintTemplateText(input.errorResponseTemplate, 'error', 'errorResponseTemplate', schemaKeys, issues)
-    issues.push({
-      section: 'error',
-      field: 'errorResponseTemplate',
-      message: '当前网关版本暂不支持错误改写模版，配置会保存但不生效（随网关升级后生效）',
-      severity: 'warning'
-    })
-  }
+  // 错误改写：网关侧尚未消费 errorResponseTemplate，编辑入口已隐藏，
+  // 这里再提示只会变成「无从修改」的噪音，故不再纳入校验。
 
   return issues
 }

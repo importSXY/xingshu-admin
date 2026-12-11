@@ -26,6 +26,9 @@ import java.util.List;
  * </ul>
  *
  * <p>基础 application.yml 不再提供这些密钥的默认值，dev 弱值仅存在于 application-dev.yml。
+ *
+ * <p>网关内部令牌不在此列：它按实例保存在管理端（网关侧仍由各自配置文件定义），
+ * 启动期无从判断，缺失时由实例列表与轮询失败提示。
  */
 @Slf4j
 @Component
@@ -34,7 +37,6 @@ public class SecurityStartupGuard {
 
     /** 与 application-dev.yml 保持一致的 dev 弱值，用于识别「尚未替换」。 */
     private static final String DEV_JWT_SECRET = "dev-only-insecure-jwt-secret-please-override-32bytes";
-    private static final String DEV_INTERNAL_TOKEN = "dev-internal-token";
     private static final String DEV_AES_KEY = "dev-only-insecure-yapi-aes-key";
     private static final String DEV_BOOTSTRAP_PASSWORD = "admin123456";
     private static final String DEV_MYSQL_PASSWORD = "root";
@@ -50,7 +52,6 @@ public class SecurityStartupGuard {
         boolean prod = environment.acceptsProfiles(Profiles.of("prod"));
 
         String jwtSecret = environment.getProperty("xingshu.jwt.secret", "");
-        String internalToken = environment.getProperty("xingshu.gateway.internal-token", "");
         String aesKey = environment.getProperty("xingshu.yapi.aes-key", "");
 
         List<String> insecure = new ArrayList<>();
@@ -60,11 +61,6 @@ public class SecurityStartupGuard {
             insecure.add("xingshu.jwt.secret（JWT_SECRET）仍是 dev 弱密钥");
         } else if (jwtSecret.getBytes(StandardCharsets.UTF_8).length < MIN_JWT_SECRET_BYTES) {
             insecure.add("xingshu.jwt.secret（JWT_SECRET）短于 " + MIN_JWT_SECRET_BYTES + " 字节");
-        }
-        if (!StringUtils.hasText(internalToken)) {
-            insecure.add("xingshu.gateway.internal-token（GATEWAY_INTERNAL_TOKEN）为空");
-        } else if (DEV_INTERNAL_TOKEN.equals(internalToken)) {
-            insecure.add("xingshu.gateway.internal-token（GATEWAY_INTERNAL_TOKEN）仍是 dev 弱令牌");
         }
         if (!StringUtils.hasText(aesKey)) {
             insecure.add("xingshu.yapi.aes-key（YAPI_AES_KEY）为空");
@@ -106,7 +102,6 @@ public class SecurityStartupGuard {
                           - %s
                         处理方式：通过环境变量注入强随机值后重启，例如
                           JWT_SECRET=$(openssl rand -base64 32)
-                          MCP_GATEWAY_INTERNAL_TOKEN=$(openssl rand -hex 24)
                           YAPI_AES_KEY=$(openssl rand -base64 32)
                           BOOTSTRAP_ADMIN_PASSWORD=<首次登录后立即修改>
                         本地体验请使用 dev profile（默认），不要在生产开启 none 模式。""".formatted(String.join("\n  - ", insecure)));

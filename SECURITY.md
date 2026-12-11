@@ -18,7 +18,7 @@
 |---|---|---|
 | `JWT_SECRET` | 内置弱值 + 启动告警 | 必填，缺失/等长弱值拒绝启动 |
 | `BOOTSTRAP_ADMIN_PASSWORD` | `admin123456` + 告警 | 必填，`admin123456` 拒绝启动 |
-| `GATEWAY_INTERNAL_TOKEN` | `dev-internal-token` | 必填，须与网关 `MCP_GATEWAY_INTERNAL_TOKEN` 一致 |
+| 网关内部令牌 | — | 不在环境变量中：按实例在「网关实例」页面登记，每个网关用自己的 `MCP_GATEWAY_INTERNAL_TOKEN` |
 | `YAPI_AES_KEY` | 内置弱值 | 必填 |
 | `MYSQL_PASSWORD` | `root` | 必填，`root` 拒绝启动 |
 | `NACOS_PASSWORD` | `nacos` | 必填，`nacos` 拒绝启动 |
@@ -31,7 +31,6 @@
 export SPRING_PROFILES_ACTIVE=prod
 export JWT_SECRET="$(openssl rand -base64 32)"
 export BOOTSTRAP_ADMIN_PASSWORD='<首次登录后立即修改>'
-export GATEWAY_INTERNAL_TOKEN='<与网关保持一致>'
 export YAPI_AES_KEY="$(openssl rand -base64 32)"
 export MYSQL_USER='xingshu'
 export MYSQL_PASSWORD='<强口令>'

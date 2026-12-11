@@ -16,8 +16,8 @@ import java.util.regex.Pattern;
  * 协议转化模版子集校验（03 篇 §4.4）：
  * - 仅允许插值：{{ .args.x }}、{{ .extendedData }}、{{ ${nacos.dataId/group}.key }}；
  * - 引用的 args 参数名必须与 inputSchema.properties 交叉一致；
- * - body 与 argsToJsonBody/argsToUrlParam/argsToFormBody 互斥，三个开关彼此互斥；
- * - 存在 errorResponseTemplate 时给出版本兼容警告（允许保存）。
+ * - body 与 argsToJsonBody/argsToUrlParam/argsToFormBody 互斥，三个开关彼此互斥。
+ * 注：errorResponseTemplate 网关侧尚未消费，编辑入口已隐藏，这里不再校验/警告。
  */
 @Component
 public class TemplateValidator {
@@ -91,11 +91,6 @@ public class TemplateValidator {
         }
         if (hasBody && (toJson || toForm)) {
             result.getErrors().add("body 与 argsToJsonBody/argsToFormBody 互斥：开启参数合成时不能编写 body 模版");
-        }
-
-        // 5) 版本兼容警告
-        if (StringUtils.hasText(stringOf(requestTemplate.get("errorResponseTemplate")))) {
-            result.getWarnings().add("当前网关版本不支持 errorResponseTemplate，保存后不生效（待网关版本评估）");
         }
 
         result.setValid(result.getErrors().isEmpty());

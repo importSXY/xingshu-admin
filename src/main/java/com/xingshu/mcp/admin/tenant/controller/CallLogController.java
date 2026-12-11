@@ -44,15 +44,25 @@ public class CallLogController {
     /** PRD §8.1 写作 `/call-logs/slow`，保留 `/slow-calls` 作为语义更明确的别名。 */
     @GetMapping({"/slow-calls", "/slow"})
     public Result<List<TenantModels.SlowCallView>> slowCalls(
-            @RequestParam(defaultValue = "24") int hours,
+            @RequestParam(required = false) Integer minutes,
+            @RequestParam(required = false) Integer hours,
             @RequestParam(defaultValue = "5") int limit) {
-        return Result.ok(callLogService.slowCalls(hours, limit));
+        int window = minutes != null ? minutes : (hours != null ? hours * 60 : 60 * 24);
+        return Result.ok(callLogService.slowCalls(window, limit));
     }
 
-    /** 指标卡：窗口内总量 / 被拦截 / 429。 */
+    /**
+     * 指标卡：窗口内总量 / 被拦截 / 429。
+     *
+     * <p>窗口单位是分钟（与页面 15 分钟等时间范围对齐）；同时兼容旧的 hours 入参，
+     * 避免老调用方传 hours 时被静默忽略成默认 24 小时。两者都不传时按 24 小时。</p>
+     */
     @GetMapping("/stats")
-    public Result<TenantModels.CallStatsView> stats(@RequestParam(defaultValue = "24") int hours) {
-        return Result.ok(callLogService.stats(hours));
+    public Result<TenantModels.CallStatsView> stats(
+            @RequestParam(required = false) Integer minutes,
+            @RequestParam(required = false) Integer hours) {
+        int window = minutes != null ? minutes : (hours != null ? hours * 60 : 60 * 24);
+        return Result.ok(callLogService.stats(window));
     }
 
     /**
