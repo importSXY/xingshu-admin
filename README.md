@@ -277,8 +277,6 @@ export JWT_SECRET=please-change-me-to-a-32-byte-min-secret
 export NACOS_SERVER_ADDR=http://localhost:8848
 export NACOS_USERNAME=nacos
 export NACOS_PASSWORD=nacos
-export GATEWAY_INTERNAL_TOKEN=dev-internal-token
-
 mvn spring-boot:run -Dspring-boot.run.profiles=test
 ```
 
@@ -304,9 +302,11 @@ pnpm dev
 
 ### 4. 接入网关
 
-在「系统管理 → 网关实例」中登记网关地址（如 `http://localhost:18080`），并确保：
+在「系统管理 → 网关实例」中登记网关地址（如 `http://localhost:18080`）和该网关的内部令牌，并确保：
 
-- 管理端 `GATEWAY_INTERNAL_TOKEN` 与网关 `MCP_GATEWAY_INTERNAL_TOKEN` **完全一致**；
+- 令牌与网关配置文件里的 `xingshu.mcp.gateway.internal-token`（`MCP_GATEWAY_INTERNAL_TOKEN`）**完全一致**；
+- 令牌按实例保存：**不同网关可以配置不同的值**，因此一套管理后台能同时管理多套网关；令牌写入后只显示末 4 位，不会回显明文；
+- 保存前可点「测试连接」，用当前令牌请求一次网关指标端点，立即发现地址或令牌错误；
 - 网关可被管理端访问到 `/internal/gateway/**`；
 - 该令牌同时用于「在线调试」的 MCP 通道（`X-Internal-Token` 直通网关鉴权）：调试不需要单独签发租户 API Key，也不会因分组未授权而 403；两者不一致时调试会提示「网关拒绝调试通道」。
 
@@ -339,7 +339,6 @@ docker run -d --name admin-service \
   -e MYSQL_PASSWORD=secret \
   -e JWT_SECRET="$(openssl rand -base64 32)" \
   -e NACOS_SERVER_ADDR=http://192.168.1.10:8848 \
-  -e GATEWAY_INTERNAL_TOKEN=change-me \
   xingshu/admin-service:1.0.0
 ```
 
@@ -441,8 +440,8 @@ Nacos 3 官方镜像的强制参数（`NACOS_AUTH_TOKEN` / `NACOS_AUTH_IDENTITY_
 | `NACOS_CONSOLE_API_URL` | 分离部署时的控制台地址 | 自动推导 |
 | `NACOS_USERNAME` / `NACOS_PASSWORD` | Nacos 账号 | `nacos` / `nacos` |
 | `NACOS_AUTH_ENABLED` | Nacos 未开鉴权时置 `false` | `true` |
-| `GATEWAY_INTERNAL_TOKEN` | 网关内部令牌 | `dev-internal-token` |
-| `YAPI_AES_KEY` | 来源凭证的加密口令（内部派生 32 字节密钥） | dev 占位值 |
+| ~~`GATEWAY_INTERNAL_TOKEN`~~ | 已废弃：网关令牌改为按实例在「网关实例」页面登记 | — |
+| `YAPI_AES_KEY` | 来源凭证与实例内部令牌的加密口令（内部派生 32 字节密钥） | dev 占位值 |
 | `CORS_ALLOWED_ORIGINS` | 允许的前端来源 | `http://localhost:5173` |
 | `DB_TYPE` | MyBatis-Plus `DbType` | `MYSQL` |
 
@@ -724,7 +723,7 @@ xingshu-admin/
 本项目采用 dev / prod 双 profile：
 
 - **dev（默认）**：内置弱口令/弱密钥以便一键体验，启动时打印醒目安全告警；
-- **prod**：`JWT_SECRET`、`GATEWAY_INTERNAL_TOKEN`、`YAPI_AES_KEY`、`MYSQL_PASSWORD`、`NACOS_PASSWORD`、`BOOTSTRAP_ADMIN_PASSWORD` 缺失或仍为默认值时**拒绝启动**；`AUTH_MODE=none` 与 CORS 通配 `*` 同样拒绝。
+- **prod**：`JWT_SECRET`、`YAPI_AES_KEY`、`MYSQL_PASSWORD`、`NACOS_PASSWORD`、`BOOTSTRAP_ADMIN_PASSWORD` 缺失或仍为默认值时**拒绝启动**；`AUTH_MODE=none` 与 CORS 通配 `*` 同样拒绝。网关内部令牌不参与启动校验，改为实例登记后由「测试连接」和轮询失败提示。
 
 生产部署请先阅读 [SECURITY.md](SECURITY.md)，设置 `SPRING_PROFILES_ACTIVE=prod` 并注入真实密钥。
 

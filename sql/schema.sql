@@ -106,6 +106,8 @@ CREATE TABLE IF NOT EXISTS `gateway_instances` (
     `base_url`   VARCHAR(256) NOT NULL COMMENT '实例地址，如 http://10.x.x.x:8080',
     `env_tag`    VARCHAR(32)  NOT NULL DEFAULT '' COMMENT '环境标签：test/prod',
     `status`     VARCHAR(16)  NOT NULL DEFAULT 'ENABLED' COMMENT '手动标记：ENABLED/DISABLED',
+    `internal_token_cipher` VARCHAR(512) NOT NULL DEFAULT '' COMMENT '内部令牌密文（AES-256-GCM，Base64）',
+    `internal_token_hint`   VARCHAR(8)   NOT NULL DEFAULT '' COMMENT '令牌指纹（明文末 4 位）',
     `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),

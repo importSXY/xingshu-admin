@@ -425,8 +425,19 @@ export interface GatewayInstance {
   envTag?: 'TEST' | 'PROD'
   /** CRUD 状态：ENABLED / DISABLED */
   status?: 'ENABLED' | 'DISABLED'
+  /** 是否已登记内部令牌（明文永不返回） */
+  hasToken?: boolean
+  /** 令牌指纹：明文末 4 位，仅用于辨识是否更换过 */
+  internalTokenHint?: string
   createdAt?: string
   updatedAt?: string
+}
+
+/** 实例连通性探测结果（POST /gateway-instances/test-connection） */
+export interface InstanceProbeResult {
+  ok: boolean
+  latencyMs: number
+  message: string
 }
 
 /** 监控实例运行态（monitor/instances 返回） */

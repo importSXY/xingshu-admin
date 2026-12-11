@@ -1,6 +1,14 @@
 /** 系统管理 API（§8：GET /users · PUT /users/{id}/roles · GET /audit-logs · CRUD /gateway-instances） */
 import { del, get, post, put } from './http'
-import type { AuditLog, AuditQuery, GatewayInstance, PageResult, RoleCode, UserInfo } from '@/types'
+import type {
+  AuditLog,
+  AuditQuery,
+  GatewayInstance,
+  InstanceProbeResult,
+  PageResult,
+  RoleCode,
+  UserInfo
+} from '@/types'
 
 /** 单个外部依赖（SPI 实现）的可用性 */
 export interface CapabilityItem {
@@ -35,9 +43,27 @@ export const systemApi = {
 
   /* ---- 网关实例（CRUD /gateway-instances） ---- */
   instances: () => get<GatewayInstance[]>('/gateway-instances'),
-  createInstance: (p: { name: string; baseUrl: string; envTag?: 'TEST' | 'PROD'; status?: 'ENABLED' | 'DISABLED' }) =>
-    post<GatewayInstance>('/gateway-instances', p),
-  updateInstance: (id: number, p: Partial<{ name: string; baseUrl: string; envTag?: 'TEST' | 'PROD'; status?: 'ENABLED' | 'DISABLED' }>) =>
-    put<void>(`/gateway-instances/${id}`, p),
-  removeInstance: (id: number) => del<void>(`/gateway-instances/${id}`)
+  createInstance: (p: {
+    name: string
+    baseUrl: string
+    envTag?: 'TEST' | 'PROD'
+    status?: 'ENABLED' | 'DISABLED'
+    /** 内部令牌明文：新增必填，与网关配置文件中的值一致 */
+    internalToken: string
+  }) => post<GatewayInstance>('/gateway-instances', p),
+  /** 内部令牌留空表示沿用原值 */
+  updateInstance: (
+    id: number,
+    p: Partial<{
+      name: string
+      baseUrl: string
+      envTag?: 'TEST' | 'PROD'
+      status?: 'ENABLED' | 'DISABLED'
+      internalToken: string
+    }>
+  ) => put<void>(`/gateway-instances/${id}`, p),
+  removeInstance: (id: number) => del<void>(`/gateway-instances/${id}`),
+  /** 保存前探测：token 为空时后端取该实例已登记的令牌 */
+  testInstance: (p: { baseUrl: string; internalToken?: string; id?: number }) =>
+    post<InstanceProbeResult>('/gateway-instances/test-connection', p)
 }

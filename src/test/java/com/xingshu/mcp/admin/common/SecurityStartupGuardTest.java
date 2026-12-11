@@ -25,7 +25,6 @@ class SecurityStartupGuardTest {
 		MockEnvironment env = new MockEnvironment();
 		env.setActiveProfiles("prod");
 		env.setProperty("xingshu.jwt.secret", "a-strong-random-jwt-secret-with-enough-bytes-123456");
-		env.setProperty("xingshu.gateway.internal-token", "a-strong-random-internal-token");
 		env.setProperty("xingshu.yapi.aes-key", "a-strong-random-aes-key");
 		env.setProperty("spring.datasource.password", "strong-db-password");
 		env.setProperty("xingshu.nacos.password", "strong-nacos-password");
@@ -38,7 +37,6 @@ class SecurityStartupGuardTest {
 		MockEnvironment env = new MockEnvironment();
 		env.setActiveProfiles("dev");
 		env.setProperty("xingshu.jwt.secret", "dev-only-insecure-jwt-secret-please-override-32bytes");
-		env.setProperty("xingshu.gateway.internal-token", "dev-internal-token");
 		env.setProperty("xingshu.yapi.aes-key", "dev-only-insecure-yapi-aes-key");
 		env.setProperty("spring.datasource.password", "root");
 		env.setProperty("xingshu.nacos.password", "nacos");

@@ -87,9 +87,8 @@ xingshu:
     authz:
       data-id: mcp-gateway-authz.json
       group: mcp-gateway
-  # 网关 /internal/** 访问令牌（须与网关 xingshu.mcp.gateway.internal-token 一致）
-  gateway:
-    internal-token: ${GATEWAY_INTERNAL_TOKEN:}
+  # 网关 /internal/** 令牌不在配置文件里：每个网关用各自的 xingshu.mcp.gateway.internal-token，
+  # 管理端在「系统 → 网关实例」按实例登记，故一套后台可管理多把不同令牌的网关。
   # 跨域允许来源（逗号分隔，支持通配符）；生产建议 Nginx 同源反代后收紧
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
@@ -101,7 +100,7 @@ xingshu:
     # 凭证 AES-256 密钥（任意字符串，内部 SHA-256 派生 32 字节密钥）
     # 基础配置不提供默认值：dev 见 application-dev.yml，prod 必须注入。
     aes-key: ${YAPI_AES_KEY:}
-  # 在线调试（MCP 通道以 xingshu.gateway.internal-token 直通网关鉴权，无需租户 API Key）
+  # 在线调试（MCP 通道以实例登记的内部令牌直通网关鉴权，无需租户 API Key）
   debug:
     call-timeout-ms: 35000     # 大于网关 30s 硬编码上限
   # 调用明细

@@ -378,19 +378,69 @@ const form = ref({
   name: '',
   baseUrl: '',
   envTag: 'TEST' as 'TEST' | 'PROD',
-  status: 'ENABLED' as 'ENABLED' | 'DISABLED'
+  status: 'ENABLED' as 'ENABLED' | 'DISABLED',
+  /** 明文只在提交时使用，编辑态永不回填（后端也只返回末 4 位） */
+  internalToken: ''
 })
 const saving = ref(false)
+const testing = ref(false)
+const probeMessage = ref('')
+const probeOk = ref(false)
+
+/** 编辑态占位文案：告诉用户「已登记哪一把」，避免误以为令牌丢了要重填 */
+const tokenPlaceholder = computed(() =>
+  editing.value?.hasToken
+    ? `已登记 ****${editing.value.internalTokenHint ?? ''}，留空表示不修改`
+    : '与网关 xingshu.mcp.gateway.internal-token 一致'
+)
 
 function openDialog(row?: GatewayInstance) {
   editing.value = row ?? null
+  probeMessage.value = ''
+  probeOk.value = false
   form.value = row
-    ? { name: row.name, baseUrl: row.baseUrl, envTag: row.envTag ?? 'TEST', status: row.status ?? 'ENABLED' }
-    : { name: '', baseUrl: 'http://', envTag: 'TEST', status: 'ENABLED' }
+    ? {
+        name: row.name,
+        baseUrl: row.baseUrl,
+        envTag: row.envTag ?? 'TEST',
+        status: row.status ?? 'ENABLED',
+        internalToken: ''
+      }
+    : { name: '', baseUrl: 'http://', envTag: 'TEST', status: 'ENABLED', internalToken: '' }
   dialogVisible.value = true
 }
 
+/** 用当前表单值打一次网关指标端点：令牌填错立刻可见，不必等 10s 轮询变红 */
+async function testConnection() {
+  probeMessage.value = ''
+  const token = form.value.internalToken.trim()
+  if (!token && !editing.value?.hasToken) {
+    probeOk.value = false
+    probeMessage.value = '请先填写内部令牌'
+    return
+  }
+  testing.value = true
+  try {
+    const result = await systemApi.testInstance({
+      baseUrl: form.value.baseUrl,
+      internalToken: token || undefined,
+      id: editing.value?.id
+    })
+    probeOk.value = result.ok
+    probeMessage.value = result.ok ? `连接成功，耗时 ${result.latencyMs} ms` : result.message
+  } catch {
+    probeOk.value = false
+    probeMessage.value = '探测请求失败，请检查后端服务'
+  } finally {
+    testing.value = false
+  }
+}
+
 async function save() {
+  if (!editing.value && !form.value.internalToken.trim()) {
+    ElMessage.warning('请填写内部令牌')
+    return
+  }
   saving.value = true
   try {
     if (editing.value) {
@@ -788,6 +838,7 @@ async function remove(row: GatewayInstance) {
             <th>实例</th>
             <th>地址</th>
             <th>环境</th>
+            <th>内部令牌</th>
             <th>轮询</th>
             <th style="text-align: right">已生效服务</th>
             <th>操作</th>
@@ -802,6 +853,15 @@ async function remove(row: GatewayInstance) {
                 <i :style="{ background: row.envTag === 'PROD' ? 'var(--success)' : 'var(--accent)' }"></i>
                 {{ row.envTag || 'TEST' }}
               </span>
+            </td>
+            <td>
+              <!-- 只展示末 4 位：能看出「换没换」，也泄露不了令牌本身 -->
+              <span
+                v-if="row.hasToken"
+                class="mono dim"
+                :title="`已登记，末 4 位 ${row.internalTokenHint ?? ''}`"
+              >****{{ row.internalTokenHint }}</span>
+              <span v-else class="mono dim">未登记</span>
             </td>
             <td>
               <div style="display: flex; align-items: center; gap: 8px">
@@ -830,7 +890,7 @@ async function remove(row: GatewayInstance) {
             </td>
           </tr>
           <tr v-if="!rows.length && !loading">
-            <td colspan="6">
+            <td colspan="7">
               <div class="empty">还没有登记网关实例</div>
             </td>
           </tr>
@@ -856,6 +916,24 @@ async function remove(row: GatewayInstance) {
             <el-radio value="TEST">TEST</el-radio>
             <el-radio value="PROD">PROD</el-radio>
           </el-radio-group>
+        </el-form-item>
+        <el-form-item label="内部令牌" :required="!editing">
+          <el-input
+            v-model="form.internalToken"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            class="mono-input"
+            :placeholder="tokenPlaceholder"
+          />
+          <div class="field-tip">
+            各网关在自身配置里定义 xingshu.mcp.gateway.internal-token，这里登记同一个值即可；
+            保存后只显示末 4 位，不会回显明文。
+          </div>
+          <div class="probe">
+            <el-button size="small" :loading="testing" @click="testConnection">测试连接</el-button>
+            <span v-if="probeMessage" class="probe-msg" :class="probeOk ? 'ok' : 'bad'">{{ probeMessage }}</span>
+          </div>
         </el-form-item>
         <el-form-item label="初始状态">
           <el-radio-group v-model="form.status">
@@ -891,5 +969,28 @@ async function remove(row: GatewayInstance) {
 .card.col > .note,
 .card.col > .foot {
   margin-top: auto;
+}
+
+/* 令牌说明与探测结果：放在输入框下方，避免占用弹窗宽度或挤掉「测试连接」 */
+.field-tip {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-tertiary);
+}
+.probe {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.probe-msg {
+  font-size: 12px;
+}
+.probe-msg.ok {
+  color: var(--success-text);
+}
+.probe-msg.bad {
+  color: var(--danger-text);
 }
 </style>

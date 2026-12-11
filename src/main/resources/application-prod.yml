@@ -20,9 +20,6 @@ xingshu:
     # 引导管理员密码：BOOTSTRAP_ADMIN_ENABLED=false 时可留空
     bootstrap:
       password: ${BOOTSTRAP_ADMIN_PASSWORD:}
-  gateway:
-    # 与网关 MCP_GATEWAY_INTERNAL_TOKEN 完全一致
-    internal-token: ${GATEWAY_INTERNAL_TOKEN}
   yapi:
     # AES-256 凭证加密口令，强随机值
     aes-key: ${YAPI_AES_KEY}

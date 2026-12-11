@@ -300,7 +300,7 @@ flowchart LR
 | `JWT_SECRET` | 是（生产） | HS256 密钥，**≥32 字节强随机** | dev 占位值 |
 | `NACOS_SERVER_ADDR` | 否 | 控制台地址；留空即视为未配置 | `http://localhost:8848` |
 | `NACOS_USERNAME` / `NACOS_PASSWORD` | 是 | Nacos 控制台账号 | `nacos` / `nacos` |
-| `GATEWAY_INTERNAL_TOKEN` | 是 | 访问网关 `/internal/**` 的令牌 | `dev-internal-token` |
+| 网关内部令牌 | 是 | 不再走环境变量：在「系统 → 网关实例」按实例登记，各网关可用不同值 | — |
 | `YAPI_AES_KEY` | 是 | 来源凭证的 AES-256 加密口令 | dev 占位值 |
 
 ---
@@ -332,7 +332,6 @@ mvn -q clean compile -DskipTests
 export JWT_SECRET=please-change-me-to-32bytes-min-secret
 export NACOS_USERNAME=nacos
 export NACOS_PASSWORD=nacos
-export GATEWAY_INTERNAL_TOKEN=xxx
 export YAPI_AES_KEY=xxx
 mvn spring-boot:run -Dspring-boot.run.profiles=test
 ```
