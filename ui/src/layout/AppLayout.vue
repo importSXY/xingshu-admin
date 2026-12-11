@@ -15,6 +15,7 @@ import {
   Collection,
   Cpu,
   DataLine,
+  InfoFilled,
   Lock,
   Monitor,
   Odometer,
@@ -89,6 +90,11 @@ const sections: NavSection[] = [
       { path: '/system/audit', title: '审计日志', icon: Monitor, roles: ['admin'] },
       { path: '/system/user', title: '用户管理', icon: UserFilled, roles: ['admin'] }
     ]
+  },
+  {
+    // 手册不属于任何业务环节，单独成组放最末，避免被误读成「配置」的一项
+    label: '帮助',
+    items: [{ path: '/help', title: '操作手册', icon: InfoFilled }]
   }
 ]
 
@@ -225,6 +231,12 @@ const initials = computed(() => {
             @click="toggleTheme()"
           >
             <el-icon><Sunny v-if="isDark" /><Moon v-else /></el-icon>
+          </button>
+        </el-tooltip>
+        <!-- 次入口：任何页面一键到手册；手册页自身用 hash 定位章节 -->
+        <el-tooltip content="操作手册" placement="bottom">
+          <button type="button" class="icon-btn" aria-label="打开操作手册" @click="router.push('/help')">
+            <el-icon><InfoFilled /></el-icon>
           </button>
         </el-tooltip>
         <el-dropdown trigger="click">

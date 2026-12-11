@@ -115,6 +115,13 @@ const routes: RouteRecordRaw[] = [
         name: 'GatewayInstance',
         component: () => import('@/views/system/GatewayInstance.vue'),
         meta: { title: '网关实例', roles: ['admin'] }
+      },
+      {
+        // 无角色限制：新人不分角色都会先卡在「怎么配」
+        path: 'help',
+        name: 'Help',
+        component: () => import('@/views/help/Help.vue'),
+        meta: { title: '操作手册' }
       }
     ]
   },
