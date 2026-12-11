@@ -99,8 +99,9 @@ flowchart TB
 src/main/java/com/xingshu/mcp/admin/
 ├── common/       统一响应 Result、错误码 ErrorCode、异常、AES 加解密、CORS、分页、脱敏
 ├── auth/         认证 SPI（local/none）、JWT 签发/校验/黑名单、Spring Security RBAC
-├── spi/          外部依赖扩展点：McpRegistry / ServiceListStore / ApiDocSource
+├── spi/          外部依赖扩展点：McpRegistry / ServiceListStore / ApiDocSource / AiAssist
 ├── audit/        @Audited 注解 + AOP 切面 + 审计查询服务
+├── ai/           AI 辅助：兼容 OpenAI 协议实现、场景开关、输出校验、建议留存与采纳率
 ├── nacos/        Nacos 3 控制台 API 封装（McpRegistry 实现）、服务清单发布（ServiceListStore 实现）
 ├── apidoc/       接口导入管线：来源配置、映射转换、草稿导入/发布
 ├── service/      MCP 服务/工具管理、模版子集校验
@@ -183,6 +184,7 @@ flowchart LR
 | MCP 注册中心 | `spi/McpRegistry` | `nacos/NacosMcpAdminClient` | `NACOS_SERVER_ADDR` |
 | 网关服务清单 | `spi/ServiceListStore` | `nacos/ServiceListPublisher` | `NACOS_SERVER_ADDR` + `service-list.*` |
 | API 文档源 | `spi/ApiDocSource` | `apidoc/YapiClient`、`apidoc/OpenApiDocClient` | 界面配置 |
+| AI 辅助 | `spi/AiAssist` | `ai/OpenAiCompatibleAiAssist`；未启用时 `ai/NoopAiAssist` | `xingshu.ai.*`（`AI_ENABLED` / `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`，配置齐全即全场景开启） |
 
 ```mermaid
 flowchart TB
@@ -383,6 +385,7 @@ GET http://localhost:8081/api/v1/health
 | 用户 | `GET /api/v1/users`、`POST /api/v1/users`、`POST /api/v1/users/{id}/password`、`PUT /api/v1/users/{id}/roles` | admin |
 | 审计 | `GET /api/v1/audit-logs` | admin |
 | 实例 | `GET /api/v1/gateway-instances`（读全员）/ `POST/PUT/DELETE`（写 admin） | 见左 |
+| AI 辅助 | `POST /api/v1/ai/tool-names`、`/param-descriptions`、`/tool-description`、`/template-repair`、`POST /ai/suggestions/{id}/status`、`GET /ai/suggestions/stats` | developer+ |
 
 ### 联调注意点
 

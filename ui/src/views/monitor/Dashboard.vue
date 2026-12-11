@@ -9,12 +9,27 @@ import { useRouter } from 'vue-router'
 import { Check, CopyDocument, Refresh } from '@/components/icons'
 import { ElMessage } from 'element-plus'
 import { monitorApi } from '@/api/monitor'
+import { aiApi, type AiSuggestionStats } from '@/api/ai'
+import { useAppStore } from '@/stores/app'
 import { useChart, useCountUp, chartPalette, chartGrid, chartAxis, chartTooltip, hexAlpha } from '@/utils/chart'
 import { copyText as copyToClipboard } from '@/utils/clipboard'
 import { abbrNumber, formatNumber, latencyText, percent, timeText } from '@/utils/format'
 import type { InstanceMetrics, MonitorOverview } from '@/types'
 
 const router = useRouter()
+const app = useAppStore()
+
+/** AI 采纳率：低频数据，只在进入页面时取一次，不参与 10s 轮询 */
+const aiStats = ref<AiSuggestionStats | null>(null)
+async function loadAiStats() {
+  if (!app.aiAvailable) return
+  try {
+    const stats = await aiApi.suggestionStats(30)
+    aiStats.value = stats.available && stats.total > 0 ? stats : null
+  } catch {
+    /* 统计不可用不影响仪表盘 */
+  }
+}
 
 const loading = ref(true)
 const refreshing = ref(false)
@@ -47,6 +62,7 @@ async function onRefresh() {
   }
 }
 onMounted(async () => {
+  void loadAiStats()
   await load()
   timer = setInterval(() => {
     if (!paused.value) void load(true)
@@ -414,6 +430,14 @@ function goService(row: { service: string }) {
       </div>
     </div>
 
+    <!-- AI 建议采纳带：只在真有建议且 AI 可用时出现，避免空态占位 -->
+    <div v-if="aiStats" class="ai-strip">
+      <span class="k">AI 建议</span>
+      <span class="v">{{ aiStats.applied }} / {{ aiStats.total }}</span>
+      <span class="dim">已采纳 · 近 {{ aiStats.days }} 天采纳率 {{ Math.round(aiStats.adoptionRate * 100) }}%</span>
+      <span v-if="aiStats.pending" class="dim">· {{ aiStats.pending }} 条待处理</span>
+    </div>
+
     <!-- 指标带：4 格，单位紧跟数值，副文案给上下文 -->
     <div v-if="overview" class="metrics">
       <div class="metric">
@@ -710,6 +734,22 @@ function goService(row: { service: string }) {
 }
 .onboard li.done a {
   color: var(--c-dim);
+}
+/* AI 建议采纳率：一行弱信息，不抢指标带的视觉重心 */
+.ai-strip {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 14px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--c-dim);
+}
+.ai-strip .k {
+  color: var(--c-muted);
+}
+.ai-strip .v {
+  font-family: var(--font-mono);
+  color: var(--c-text);
 }
 </style>
 

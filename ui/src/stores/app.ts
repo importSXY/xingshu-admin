@@ -31,6 +31,18 @@ export const useAppStore = defineStore('app', () => {
     return cap ? cap.available : true
   }
 
+  /**
+   * AI 是否可用：与其它能力不同，这里默认按不可用处理——探测失败时宁可少显示按钮，
+   * 也不要在没配模型的环境里弹出 AI 入口。
+   */
+  const aiAvailable = computed(() => capabilities.value?.ai?.available === true)
+
+  /** 场景是否开启（toolName / paramDesc），用于逐按钮灰度 */
+  function aiSceneEnabled(scene: string): boolean {
+    if (!aiAvailable.value) return false
+    return (capabilities.value?.ai?.scenes ?? []).includes(scene)
+  }
+
   async function loadCapabilities(force = false) {
     if (capabilities.value && !force) return
     try {
@@ -65,6 +77,8 @@ export const useAppStore = defineStore('app', () => {
     onlineCount,
     capabilities,
     capabilityAvailable,
+    aiAvailable,
+    aiSceneEnabled,
     loadCapabilities,
     sidebarCollapsed,
     tableDensity,

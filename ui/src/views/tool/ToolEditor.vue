@@ -9,12 +9,15 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Warning } from '@/components/icons'
 import { toolApi, fromFlatModel } from '@/api/tool'
+import { aiApi, type AiTemplateRepair } from '@/api/ai'
 import { lintTool } from '@/utils/template-lint'
 import SchemaTableEditor from '@/components/SchemaTableEditor.vue'
 import TemplateEditor from '@/components/TemplateEditor.vue'
 import JsonPreview from '@/components/JsonPreview.vue'
+import DiffViewer from '@/components/DiffViewer.vue'
 import ToolDescriptionFields from '@/components/ToolDescriptionFields.vue'
 import { composeDescription } from '@/utils/tool-description'
+import { useAppStore } from '@/stores/app'
 import type {
   ArgPosition,
   JsonSchema,
@@ -26,6 +29,7 @@ import type {
 
 const route = useRoute()
 const router = useRouter()
+const app = useAppStore()
 const serviceName = computed(() => String(route.params.name ?? ''))
 const isCreate = computed(() => route.name === 'ToolCreate')
 const toolNameParam = computed(() => (isCreate.value ? '' : String(route.params.tool ?? '')))
@@ -135,6 +139,220 @@ const issues = computed(() =>
   })
 )
 const hasError = computed(() => issues.value.some((i) => i.severity === 'error'))
+
+/* ================= AI 模版修复（§5.3） ================= */
+
+const canAiRepair = computed(() => app.aiSceneEnabled('templateRepair'))
+const repairLoading = ref(false)
+const repairResult = ref<AiTemplateRepair | null>(null)
+const repairSuggestionId = ref<number | null>(null)
+const repairReason = ref('')
+
+/** 只把「请求构造」段的错误交给模型，别的段的错误修模版也没用 */
+const requestErrors = computed(() =>
+  issues.value
+    .filter((i) => i.severity === 'error' && i.section === 'request')
+    .map((i) => i.message)
+)
+
+/** 忽略过的错误组合：同一组错误不再自动弹修复入口，改完错误后会重新出现 */
+const dismissedSignature = ref('')
+const repairVisible = computed(
+  () => canAiRepair.value && requestErrors.value.length > 0 && requestErrors.value.join('|') !== dismissedSignature.value
+)
+
+async function aiRepairTemplate() {
+  if (!canAiRepair.value || repairLoading.value) return
+  const errors = requestErrors.value
+  if (!errors.length) {
+    ElMessage.info('请求构造没有可修复的错误')
+    return
+  }
+  repairLoading.value = true
+  repairReason.value = ''
+  try {
+    const r = await aiApi.repairTemplate({
+      inputSchema: inputSchema.value as unknown as Record<string, unknown>,
+      requestTemplate: JSON.parse(JSON.stringify(requestTemplate.value)),
+      errors
+    })
+    if (!r.available) {
+      repairReason.value = r.reason || 'AI 不可用'
+      return
+    }
+    repairSuggestionId.value = r.suggestionId ?? null
+    if (!r.repair) {
+      repairReason.value = r.reason || '没有可用的修复建议'
+      repairResult.value = null
+      return
+    }
+    repairResult.value = r.repair
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    repairLoading.value = false
+  }
+}
+
+/** 采纳：把修复后的模版写回表单，然后丢弃建议（写回后仍要人复查再保存） */
+function applyRepair() {
+  const repair = repairResult.value
+  if (!repair) return
+  const rt = repair.requestTemplate
+  const upper = (rt.method || '').toUpperCase()
+  if (METHOD_OPTIONS.includes(upper)) method.value = upper
+  url.value = rt.url ?? ''
+  headers.value = (rt.headers ?? []).map((h) => ({ key: h.key, value: h.value }))
+  if (rt.argsToJsonBody) bodyMode.value = 'json'
+  else if (rt.argsToFormBody) bodyMode.value = 'form'
+  else if (rt.argsToUrlParam) bodyMode.value = 'query'
+  else if (rt.body) {
+    bodyMode.value = 'custom'
+    customBody.value = rt.body
+  } else bodyMode.value = 'none'
+  if (repairSuggestionId.value) {
+    aiApi.markSuggestion(repairSuggestionId.value, 'applied').catch(() => {})
+  }
+  repairResult.value = null
+  repairReason.value = ''
+  repairSuggestionId.value = null
+  ElMessage.success('已应用修复建议，请复查右侧预览后保存')
+}
+
+function dismissRepair() {
+  if (repairSuggestionId.value) {
+    aiApi.markSuggestion(repairSuggestionId.value, 'dismissed').catch(() => {})
+  }
+  // 记住这组错误，别人不用再被同一个入口打扰；错误变了才会重新出现
+  dismissedSignature.value = requestErrors.value.join('|')
+  repairResult.value = null
+  repairReason.value = ''
+  repairSuggestionId.value = null
+}
+
+/* ================= AI 辅助填写（§5.2 参数描述 / §5.4 工具描述） ================= */
+
+const canAiDesc = computed(() => app.aiSceneEnabled('toolDesc'))
+const canAiParam = computed(() => app.aiSceneEnabled('paramDesc'))
+const descAiBusy = ref(false)
+const paramAiBusy = ref(false)
+
+const DESC_KEYS = ['audience', 'whenToUse', 'returns', 'cautions'] as const
+
+/** 参数平铺自 inputSchema.properties（与导入向导同一口径） */
+function currentParams() {
+  const propsMap = inputSchema.value?.properties ?? {}
+  const required = new Set(inputSchema.value?.required ?? [])
+  return Object.entries(propsMap).map(([pname, schema]) => ({
+    name: pname,
+    type: (schema?.type as string) || 'string',
+    required: required.has(pname),
+    description: (schema?.description as string) ?? ''
+  }))
+}
+
+/** 请求模版的 {{ .args.x }} 转成文档常见的 {x} 写法，模型更容易读懂路径参数 */
+function aiPath() {
+  const raw = url.value.trim() || `/${name.value || 'tool'}`
+  return raw.replace(/\{\{\s*\.args\.(\w+)\s*\}\}/g, '{$1}')
+}
+
+/** 编辑页没有接口文档路径：用请求模版的 method + url 当上下文，title 用工具名 */
+function aiContext() {
+  return {
+    method: (method.value || 'GET').toUpperCase(),
+    path: aiPath(),
+    title: name.value || undefined,
+    params: currentParams()
+  }
+}
+
+/** 补工具描述：只填空白段，写进表单后仍可手改 */
+async function aiFillDescription() {
+  if (!canAiDesc.value || descAiBusy.value) return
+  const parts = descParts.value
+  if (DESC_KEYS.every((k) => (parts[k] ?? '').trim())) {
+    ElMessage.info('四段描述都已填写，不需要 AI 补全')
+    return
+  }
+  descAiBusy.value = true
+  try {
+    const r = await aiApi.describeTool(aiContext())
+    if (!r.available) {
+      ElMessage.warning(r.reason || 'AI 不可用')
+      return
+    }
+    if (!r.suggestion) {
+      ElMessage.info(r.reason || 'AI 没有给出可用描述')
+      return
+    }
+    const next: ToolDescriptionParts = { ...parts }
+    let filled = 0
+    for (const k of DESC_KEYS) {
+      const value = (r.suggestion[k] ?? '').trim()
+      if (!(next[k] ?? '').trim() && value) {
+        next[k] = value
+        filled += 1
+      }
+    }
+    if (!filled) {
+      ElMessage.info('AI 建议与你已写的内容重合，未覆盖')
+      return
+    }
+    descParts.value = next
+    if (r.suggestionId) aiApi.markSuggestion(r.suggestionId, 'applied').catch(() => {})
+    ElMessage.success(`AI 已填入 ${filled} 段描述，可继续修改`)
+  } catch {
+    /* 拦截器已提示，保留原描述 */
+  } finally {
+    descAiBusy.value = false
+  }
+}
+
+/** 补参数描述：只填空，直接写进 Schema 的「描述」列 */
+async function aiFillParamDesc() {
+  if (!canAiParam.value || paramAiBusy.value) return
+  const params = currentParams()
+  if (!params.length) {
+    ElMessage.info('还没有入参，请先添加参数')
+    return
+  }
+  if (params.every((p) => p.description.trim())) {
+    ElMessage.info('参数描述都已填写，不需要 AI 补全')
+    return
+  }
+  paramAiBusy.value = true
+  try {
+    const r = await aiApi.fillParamDescriptions({
+      method: (method.value || 'GET').toUpperCase(),
+      path: aiPath(),
+      title: name.value || undefined,
+      params,
+      overwriteExisting: false
+    })
+    if (!r.available) {
+      ElMessage.warning(r.reason || 'AI 不可用')
+      return
+    }
+    let filled = 0
+    for (const s of r.descriptions) {
+      const prop = inputSchema.value?.properties?.[s.name]
+      if (!prop || (prop.description ?? '').trim()) continue
+      prop.description = s.description
+      filled += 1
+    }
+    if (!filled) {
+      ElMessage.info(r.reason || '没有可补全的参数描述')
+      return
+    }
+    if (r.suggestionId) aiApi.markSuggestion(r.suggestionId, 'applied').catch(() => {})
+    ElMessage.success(`AI 已填入 ${filled} 个参数说明，可继续修改`)
+  } catch {
+    /* 拦截器已提示，保留原描述 */
+  } finally {
+    paramAiBusy.value = false
+  }
+}
 
 /* ================= 参数位置表（与 Schema 联动） ================= */
 
@@ -371,7 +589,18 @@ function removeHeader(idx: number) {
       <div ref="scroller" class="form-scroll">
         <!-- 基本信息 -->
         <section id="section-basic" class="form-section">
-          <h3 class="section-title">基本信息</h3>
+          <h3 class="section-title">
+            基本信息
+            <span class="section-actions">
+              <el-button
+                v-if="canAiDesc"
+                text
+                size="small"
+                :loading="descAiBusy"
+                @click="aiFillDescription"
+              >AI 补全描述</el-button>
+            </span>
+          </h3>
           <el-form label-width="100px" label-position="left">
             <el-form-item label="工具名" required>
               <el-input v-model="name" :disabled="!isCreate" placeholder="queryOrderDetail" class="mono-input" />
@@ -390,7 +619,18 @@ function removeHeader(idx: number) {
 
         <!-- 入参 Schema -->
         <section id="section-schema" class="form-section">
-          <h3 class="section-title">入参 Schema</h3>
+          <h3 class="section-title">
+            入参 Schema
+            <span class="section-actions">
+              <el-button
+                v-if="canAiParam"
+                text
+                size="small"
+                :loading="paramAiBusy"
+                @click="aiFillParamDesc"
+              >AI 补全参数描述</el-button>
+            </span>
+          </h3>
           <SchemaTableEditor v-model="inputSchema" @update:model-value="ensurePositions" />
         </section>
 
@@ -431,6 +671,37 @@ function removeHeader(idx: number) {
               <TemplateEditor v-model="customBody" height="180px" />
             </el-form-item>
           </el-form>
+
+          <!-- AI 模版修复：只在请求构造有错误时出现；应用后仍由校验器裁决，可以整体忽略 -->
+          <div v-if="repairVisible" class="ai-repair">
+            <div class="ai-repair-hd">
+              <button
+                class="btn sm"
+                type="button"
+                :disabled="repairLoading"
+                @click="aiRepairTemplate"
+              >
+                {{ repairLoading ? 'AI 分析中…' : 'AI 尝试修复' }}
+              </button>
+              <span v-if="!repairResult" class="dim">{{ requestErrors.length }} 项错误可尝试修复</span>
+              <span v-else class="dim">修复后已通过校验，确认无误再应用</span>
+            </div>
+            <div v-if="repairReason" class="ai-repair-reason">{{ repairReason }}</div>
+            <template v-if="repairResult">
+              <ul v-if="repairResult.notes.length" class="ai-repair-notes">
+                <li v-for="(note, i) in repairResult.notes" :key="i">{{ note }}</li>
+              </ul>
+              <DiffViewer
+                :original="JSON.stringify(requestTemplate, null, 2)"
+                :modified="JSON.stringify(repairResult.requestTemplate, null, 2)"
+                height="320px"
+              />
+              <div class="ai-repair-actions">
+                <button class="btn sm primary" type="button" @click="applyRepair">应用修复</button>
+                <button class="btn sm" type="button" @click="dismissRepair">忽略</button>
+              </div>
+            </template>
+          </div>
         </section>
 
         <!-- 参数位置 -->
@@ -639,6 +910,13 @@ function removeHeader(idx: number) {
   align-items: center;
   color: var(--c-text);
 }
+/* 区块标题右侧的次要操作（AI 补全），靠右对齐、不抢标题视觉权重 */
+.section-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .form-tip.inline {
   margin: 0 0 0 var(--space-3);
 }
@@ -683,5 +961,34 @@ function removeHeader(idx: number) {
   font-size: var(--text-sm);
   color: var(--text-secondary);
   margin-bottom: var(--space-3);
+}
+/* AI 模版修复：弱化存在感，只在有错误时用得上 */
+.ai-repair {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px dashed var(--border);
+}
+.ai-repair-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+.ai-repair-reason {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--warning-text, var(--text-secondary));
+}
+.ai-repair-notes {
+  margin: var(--space-3) 0;
+  padding-left: 18px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+.ai-repair-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 </style>

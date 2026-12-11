@@ -444,8 +444,31 @@ Nacos 3 官方镜像的强制参数（`NACOS_AUTH_TOKEN` / `NACOS_AUTH_IDENTITY_
 | `YAPI_AES_KEY` | 来源凭证与实例内部令牌的加密口令（内部派生 32 字节密钥） | dev 占位值 |
 | `CORS_ALLOWED_ORIGINS` | 允许的前端来源 | `http://localhost:5173` |
 | `DB_TYPE` | MyBatis-Plus `DbType` | `MYSQL` |
+| `AI_ENABLED` | 是否启用 AI 辅助（工具名/参数描述/模版修复，配置即全开） | `false` |
+| `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | 兼容 OpenAI 协议的地址、密钥、模型 | 空 |
 
 > `NACOS_CONTEXT_PATH` 配置成 `/` 会导致登录与 Console API 全部 404。
+
+### AI 辅助（可选）
+
+导入接口时可以调用大模型把接口变成语义化工具名、给参数补描述、生成工具描述四段（做什么 / 何时用 / 返回什么 / 注意事项）、按校验错误修模版。**默认关闭**，关闭时页面上不出现任何 AI 入口，平台行为与未接入时一致。
+
+```bash
+export AI_ENABLED=true
+export AI_BASE_URL=https://api.openai.com/v1   # 也可指向内网 / 本地模型
+export AI_API_KEY=sk-xxx
+export AI_MODEL=gpt-4o-mini
+```
+
+配置齐 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` 即全部能力（工具名、参数描述、工具描述、模版修复、语义查重）一起打开，没有场景级开关。
+
+- 只支持兼容 OpenAI 协议的 `/chat/completions`，不绑定具体厂商；
+- 单次调用 `AI_TIMEOUT_MS`（默认 20s）硬超时，超时/失败时保留原工具名与描述，只提示原因，不阻断导入；
+- 发出去的内容只有接口路径、方法、标题与字段名/类型，**不含示例值与响应报文**；`AI_MASK_ENABLED=true` 时路径里的数字与 UUID 会替换成 `{id}`，模版修复时内网 host 换成 `{baseUrl}` 并在回包时还原；
+- 模型输出一律过校验：工具名不合法直接丢弃，参数描述只接受入参中出现过的参数名，与已有名字冲突自动加 `_2` 后缀并标注，工具描述「做什么」为空即整条不采用、其余段落按 `100/200/200/200` 字截断，**修复后的模版必须重跑 `TemplateValidator` 才可见**，且不允许出现 `errorResponseTemplate`；
+- 语义查重只回传输入里出现过的工具名（模型臆造的名字整条丢弃），配对去重后最多 20 条；单次最多比对 40 个草稿工具与 80 个已有工具，超出部分不比对并在结果里标注；
+- AI 只产出建议，采纳与否由人决定，写库仍走原有保存链路；
+- 每次建议落一行 `ai_suggestions`（场景、输入摘要、建议结果、采纳状态），命中「同输入且已采纳」的历史记录时直接复用，不重复调用模型；采纳率见仪表盘顶部「AI 建议」一行或 `GET /api/v1/ai/suggestions/stats`。
 
 ---
 
@@ -621,6 +644,7 @@ erDiagram
 | 调用方准入 | `gateway_tenants` / `gateway_api_keys` / `gateway_api_key_groups` / `gateway_group_limits` | 租户 → 密钥（只存 SHA-256 哈希 + 展示前缀）→ 分组授权（多对多）；分组限流总阀为可选覆盖，无记录时取该组密钥 `rpm` 之和 |
 | 调用明细 | `gateway_call_logs` | 只落 `tools/call` 与被拦截请求，含拒绝原因、耗时、租户/密钥快照，保留 90 天 |
 | 审计 | `audit_logs` | `@Audited` 切面写入，参数已脱敏 |
+| AI 建议 | `ai_suggestions` | 一次建议一行（场景 / 输入摘要 / 结果 / 采纳状态），`input_digest` 命中已采纳记录即复用；只服务统计与回溯，不参与下发 |
 
 补充说明：
 
@@ -641,6 +665,8 @@ erDiagram
 | `upgrade-06-auth-ratelimit.sql` | 租户 / API Key / 分组授权与限流 / 调用明细 |
 | `upgrade-07-rename-api-doc-sources.sql` | `yapi_projects` → `api_doc_sources`，`import_drafts.yapi_project_id` → `source_id` |
 | `upgrade-08-tool-descriptions.sql` | 新增 `tool_descriptions`，工具结构化描述四段 |
+| `upgrade-09-instance-internal-token.sql` | `gateway_instances` 增加加密令牌与末四位提示，替代全局环境变量 |
+| `upgrade-10-ai-suggestions.sql` | 新增 `ai_suggestions`，AI 建议留存与采纳率统计 |
 
 ---
 
@@ -661,6 +687,7 @@ erDiagram
 | `3000~3010` | 接口文档来源（含 `3010` 文档源未配置） |
 | `4000~4003` | 参数 / 模版 / 工具名 / 草稿状态校验 |
 | `5000~5010` | 网关实例 / 调试会话 |
+| `6000~6002` | AI 辅助（未启用 / 调用失败 / 超时） |
 | `9999` | 系统兜底 |
 
 | 模块 | 前缀 | 典型端点 |
@@ -676,8 +703,9 @@ erDiagram
 | 用户 | `/api/v1/users` | CRUD、重置密码、分配角色 |
 | 审计 | `/api/v1/audit-logs` | 分页检索 |
 | 实例 | `/api/v1/gateway-instances` | 读全员 / 写 admin |
+| AI 辅助 | `/api/v1/ai` | `tool-names`、`param-descriptions`、`tool-description`、`template-repair`、`duplicate-check`、`suggestions/{id}/status`、`suggestions/stats`（只出建议，写库仍走原链路） |
 
-`GET /api/v1/capabilities` 是前端的入口依据：`apiDoc` 恒可用，`registry` 与 `serviceList` 取决于 Nacos 是否配置成功。
+`GET /api/v1/capabilities` 是前端的入口依据：`apiDoc` 恒可用，`registry` 与 `serviceList` 取决于 Nacos 是否配置成功，`ai` 额外返回 `scenes`（本次可用的场景列表）。
 
 ---
 

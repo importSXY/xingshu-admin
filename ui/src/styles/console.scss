@@ -563,7 +563,6 @@
     gap: 16px;
     padding: 9px 15px;
     overflow-x: auto;
-    scrollbar-width: thin;
   }
   .inst-row .it {
     font-family: var(--font-mono);
@@ -604,7 +603,16 @@
   /* 列多的表在窄屏会撑破卡片、把最后几列裁掉：用滚动容器兜住，不要裁切 */
   .tblwrap {
     overflow-x: auto;
-    scrollbar-width: thin;
+  }
+  /* Chrome 下写了 scrollbar-width 会让 ::-webkit-scrollbar 失效，退回系统原生滚动条；
+     这里只给不支持该伪元素的 Firefox 兜底，细轨 + 主题色 */
+  @supports not selector(::-webkit-scrollbar) {
+    .tblwrap,
+    .inst-row,
+    .chain {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklab, var(--text-tertiary) 55%, transparent) transparent;
+    }
   }
   /* 列很多且右侧还要放详情面板时，收紧内边距 + 长工具名省略，尽量在可视区内容纳全部列 */
   .table-fit th,
@@ -861,7 +869,6 @@
     flex-wrap: nowrap;
     overflow-x: auto;
     gap: 0;
-    scrollbar-width: thin;
   }
   .chain .n {
     border: 1px solid var(--c-line);

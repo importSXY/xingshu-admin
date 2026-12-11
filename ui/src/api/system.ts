@@ -17,11 +17,18 @@ export interface CapabilityItem {
   reason?: string
 }
 
-/** 外部依赖能力探测结果：注册中心 / 服务清单存储 / API 文档源 */
+/** AI 能力：available 之外还要看 scenes（后端返回本次支持的全部场景），两者都满足才显示入口 */
+export interface AiCapability extends CapabilityItem {
+  /** 本次支持的场景：toolName / paramDesc / toolDesc / templateRepair / dedup；空数组表示全部关闭 */
+  scenes?: string[]
+}
+
+/** 外部依赖能力探测结果：注册中心 / 服务清单存储 / API 文档源 / AI 辅助 */
 export interface Capabilities {
   registry: CapabilityItem
   serviceList: CapabilityItem
   apiDoc: CapabilityItem
+  ai?: AiCapability
 }
 
 export const systemApi = {
