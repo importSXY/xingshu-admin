@@ -43,6 +43,12 @@ public class ApiDocToolMapper {
         draft.put("sourceTitle", title);
         draft.put("name", suggestName(method, path));
         draft.put("description", title);
+        // 结构化描述：接口标题作为「做什么」预填，其余留给人工补齐
+        if (title != null && !title.isBlank()) {
+            Map<String, Object> descParts = new LinkedHashMap<>();
+            descParts.put("audience", title);
+            draft.put("descriptionParts", descParts);
+        }
 
         Map<String, Object> properties = new LinkedHashMap<>();
         List<String> required = new ArrayList<>();

@@ -145,8 +145,8 @@ flowchart TB
 src/
 ├── api/          统一响应解包 + 按模块封装的接口（auth/apidoc/debug/monitor/service/system/tool）
 ├── components/   SchemaTableEditor / TemplateEditor / JsonPreview / DiffViewer /
-│                 StatusBadge / MetricCard / PageHeader / EmptyState /
-│                 MonacoEditor / ChangePasswordDialog
+│                 ToolDescriptionFields / StatusBadge / MetricCard / PageHeader /
+│                 EmptyState / MonacoEditor / ChangePasswordDialog
 ├── composables/  operation.ts（操作反馈）、tableHeight.ts（表格高度自适应）
 ├── directives/   permission.ts（v-perm 指令）
 ├── layout/       AppLayout.vue（侧栏 + 顶栏 + 内容区）
@@ -243,6 +243,7 @@ flowchart TD
 | `TemplateEditor` | Monaco 编辑器 + 模版语法高亮与预检 |
 | `JsonPreview` | 只读格式化展示，支持折叠 |
 | `DiffViewer` | 发布前展示变更差异 |
+| `ToolDescriptionFields` | 工具结构化描述四段输入 + 拼装预览（`compact` 模式用于导入向导展开行） |
 | `StatusBadge` | 统一状态色（在线/离线、草稿/已发布） |
 | `MetricCard` | 指标卡片（数值 + 环比 + 趋势火花线） |
 | `PageHeader` | 页面标题 + 面包屑 + 操作区 |

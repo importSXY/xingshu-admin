@@ -93,6 +93,15 @@
     background: var(--c-selected);
     color: var(--c-text);
   }
+  /* 未实现的方法（tools/list、resources）是禁用占位，必须有可感知的视觉区分，
+     否则鼠标仍是手型、仍有 hover，点下去毫无反应会被当成 bug */
+  .seg button:disabled,
+  .seg button:disabled:hover {
+    cursor: not-allowed;
+    color: var(--c-muted);
+    background: transparent;
+    opacity: 0.45;
+  }
 
   .btn {
     border: 1px solid var(--c-line);

@@ -10,7 +10,8 @@ import { serviceApi } from '@/api/service'
 import { toolApi, fromFlatModel } from '@/api/tool'
 import { confirmByName } from '@/composables/operation'
 import { display } from '@/utils/format'
-import type { ServiceListItem, ToolDefinition } from '@/types'
+import { isDescriptionComplete } from '@/utils/tool-description'
+import type { ServiceListItem, ToolDefinition, ToolDescriptionParts } from '@/types'
 
 interface ToolRow {
   name: string
@@ -18,6 +19,7 @@ interface ToolRow {
   enabled?: boolean
   service: string
   runtimeName?: string
+  descriptionParts?: ToolDescriptionParts
 }
 
 const router = useRouter()
@@ -27,6 +29,7 @@ const rows = ref<ToolRow[]>([])
 const keyword = ref('')
 const serviceFilter = ref('')
 const enabledOnly = ref<'all' | 'enabled' | 'disabled'>('all')
+const descFilter = ref<'all' | 'incomplete' | 'complete'>('all')
 const createTarget = ref('')
 
 const filtered = computed(() =>
@@ -36,11 +39,15 @@ const filtered = computed(() =>
     if (serviceFilter.value && r.service !== serviceFilter.value) return false
     if (enabledOnly.value === 'enabled' && r.enabled === false) return false
     if (enabledOnly.value === 'disabled' && r.enabled !== false) return false
+    const complete = isDescriptionComplete(r.descriptionParts)
+    if (descFilter.value === 'incomplete' && complete) return false
+    if (descFilter.value === 'complete' && !complete) return false
     return true
   })
 )
 
 const enabledCount = computed(() => rows.value.filter((r) => r.enabled !== false).length)
+const incompleteCount = computed(() => rows.value.filter((r) => !isDescriptionComplete(r.descriptionParts)).length)
 const serviceCount = computed(() => new Set(rows.value.map((r) => r.service)).size)
 
 /* ---- 前端分页 ---- */
@@ -48,7 +55,7 @@ const pageNo = ref(1)
 const pageSize = ref(20)
 const paged = computed(() => filtered.value.slice((pageNo.value - 1) * pageSize.value, pageNo.value * pageSize.value))
 const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
-watch([keyword, serviceFilter, enabledOnly], () => (pageNo.value = 1))
+watch([keyword, serviceFilter, enabledOnly, descFilter], () => (pageNo.value = 1))
 watch(filtered, (list) => {
   const max = Math.max(1, Math.ceil(list.length / pageSize.value))
   if (pageNo.value > max) pageNo.value = max
@@ -72,7 +79,8 @@ async function load() {
                 description: d.description,
                 enabled: d.enabled,
                 service: s.name,
-                runtimeName: `${s.name}_tools_${d.name}`
+                runtimeName: `${s.name}_tools_${d.name}`,
+                descriptionParts: d.descriptionParts
               }
             })
           )
@@ -149,6 +157,11 @@ async function onDelete(row: ToolRow) {
           <option value="enabled">已启用</option>
           <option value="disabled">已停用</option>
         </select>
+        <select v-model="descFilter" class="inp" style="width: 130px" :title="`共 ${incompleteCount} 个工具描述待完善`">
+          <option value="all">描述：全部</option>
+          <option value="incomplete">描述：待完善</option>
+          <option value="complete">描述：已完整</option>
+        </select>
         <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '刷新' }}</button>
         <button v-perm="'developer'" class="btn" type="button" @click="router.push('/apidoc')">从接口来源导入</button>
         <select v-model="createTarget" class="inp" style="width: 150px" @change="onCreateIn(createTarget)">
@@ -188,6 +201,7 @@ async function onDelete(row: ToolRow) {
             <th>工具名</th>
             <th>所属服务</th>
             <th>运行时注册名</th>
+            <th style="width: 96px">描述状态</th>
             <th>描述</th>
             <th>状态</th>
             <th>操作</th>
@@ -200,6 +214,12 @@ async function onDelete(row: ToolRow) {
               <span class="chip" @click.stop="goService(row)">{{ row.service }}</span>
             </td>
             <td class="mono dim wrap-mono">{{ row.runtimeName || `${row.service}_tools_${row.name}` }}</td>
+            <td>
+              <span class="desc-state">
+                <span class="dot" :class="isDescriptionComplete(row.descriptionParts) ? 'ok' : 'warn'"></span>
+                {{ isDescriptionComplete(row.descriptionParts) ? '完整' : '待完善' }}
+              </span>
+            </td>
             <td class="dim wrap">{{ display(row.description) }}</td>
             <td @click.stop>
               <div class="inline-ctl">
@@ -222,10 +242,10 @@ async function onDelete(row: ToolRow) {
             </td>
           </tr>
           <tr v-if="loading && !rows.length">
-            <td colspan="6"><div class="empty">正在聚合各服务工具…</div></td>
+            <td colspan="7"><div class="empty">正在聚合各服务工具…</div></td>
           </tr>
           <tr v-else-if="!paged.length">
-            <td colspan="6">
+            <td colspan="7">
               <div class="empty">
                 {{ rows.length ? '没有匹配的工具' : '还没有工具 · 从接口来源批量导入，或进入服务详情手动创建' }}
                 <div v-if="!rows.length" style="margin-top: 10px">
@@ -246,3 +266,26 @@ async function onDelete(row: ToolRow) {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 描述完整度：绿点=四段齐全，黄点=待完善 */
+.desc-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+.dot.ok {
+  background: var(--c-ok, #52c41a);
+}
+.dot.warn {
+  background: var(--c-warn, #faad14);
+}
+</style>

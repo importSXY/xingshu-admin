@@ -14,7 +14,16 @@ import SchemaTableEditor from '@/components/SchemaTableEditor.vue'
 import TemplateEditor from '@/components/TemplateEditor.vue'
 import JsonPreview from '@/components/JsonPreview.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
-import type { ArgPosition, JsonSchema, RequestTemplate, ToolDefinition, ToolSectionKey } from '@/types'
+import ToolDescriptionFields from '@/components/ToolDescriptionFields.vue'
+import { composeDescription } from '@/utils/tool-description'
+import type {
+  ArgPosition,
+  JsonSchema,
+  RequestTemplate,
+  ToolDefinition,
+  ToolDescriptionParts,
+  ToolSectionKey
+} from '@/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,7 +34,8 @@ const toolNameParam = computed(() => (isCreate.value ? '' : String(route.params.
 /* ================= 表单模型 ================= */
 
 const name = ref('')
-const description = ref('')
+// 结构化描述：四段短文本，提交时由后端拼装成 tools[].description
+const descParts = ref<ToolDescriptionParts>({})
 const enabled = ref(true)
 const inputSchema = ref<JsonSchema>({ type: 'object', properties: {} })
 const method = ref('GET')
@@ -60,7 +70,14 @@ const requestTemplate = computed<RequestTemplate>(() => {
 /** 产出 tools[] 条目（与后端 toolsMeta 对应） */
 const toolPayload = computed<ToolDefinition>(() => ({
   name: name.value.trim(),
-  description: description.value.trim(),
+  // 本地拼装仅用于右侧 JSON 预览；后端保存时会按 descriptionParts 重新拼装
+  description: composeDescription(descParts.value),
+  descriptionParts: {
+    audience: (descParts.value.audience ?? '').trim(),
+    whenToUse: (descParts.value.whenToUse ?? '').trim(),
+    returns: (descParts.value.returns ?? '').trim(),
+    cautions: (descParts.value.cautions ?? '').trim()
+  },
   enabled: enabled.value,
   inputSchema: inputSchema.value,
   argsPosition: argsPosition.value,
@@ -188,7 +205,12 @@ onMounted(async () => {
       const flat = await toolApi.detail(serviceName.value, toolNameParam.value)
       const d = fromFlatModel(flat)
       name.value = d.name
-      description.value = d.description ?? ''
+      if (d.descriptionParts) {
+        descParts.value = { ...d.descriptionParts }
+      } else {
+        // 存量工具只有成品描述：整段回填「做什么」，其余留空待人工拆分，避免丢信息
+        descParts.value = { audience: d.description ?? '' }
+      }
       enabled.value = d.enabled !== false
       inputSchema.value = d.inputSchema ?? { type: 'object', properties: {} }
       const tpl = d.templates?.['json-go-template']
@@ -230,6 +252,12 @@ onBeforeUnmount(() => {
 /* ================= 保存 ================= */
 
 async function save(publish: boolean) {
+  // 「做什么」是拼装描述的必要项，缺失时后端也会拒绝，这里前置提示并定位到基本信息区
+  if (!(descParts.value.audience ?? '').trim()) {
+    scrollTo('basic')
+    ElMessage.error('请填写「做什么」：一句话说明这个工具的用途')
+    return
+  }
   if (hasError.value) {
     const first = issues.value.find((i) => i.severity === 'error')
     if (first) scrollTo(first.section)
@@ -354,9 +382,7 @@ function removeHeader(idx: number) {
                 <code class="mono">{{ serviceName }}_tools_{{ name || 'xxx' }}</code>
               </p>
             </el-form-item>
-            <el-form-item label="描述">
-              <el-input v-model="description" placeholder="查询订单详情" />
-            </el-form-item>
+            <ToolDescriptionFields v-model="descParts" />
             <el-form-item label="启用">
               <el-switch v-model="enabled" />
               <span class="form-tip inline">停用后 Agent 不再可见该工具</span>

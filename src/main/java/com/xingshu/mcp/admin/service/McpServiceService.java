@@ -27,6 +27,7 @@ import com.xingshu.mcp.admin.service.dto.ServiceModels.ServiceListItem;
 import com.xingshu.mcp.admin.spi.McpRegistry;
 import com.xingshu.mcp.admin.spi.ServiceListStore;
 import com.xingshu.mcp.admin.service.dto.ServiceModels.ServiceUpsertRequest;
+import com.xingshu.mcp.admin.service.dto.ServiceModels.ToolDescriptionParts;
 import com.xingshu.mcp.admin.service.dto.ServiceModels.ToolDto;
 import com.xingshu.mcp.admin.service.dto.ServiceModels.ToolMetaDto;
 import com.xingshu.mcp.admin.service.dto.ServiceModels.ToolSpecDto;
@@ -79,6 +80,7 @@ public class McpServiceService {
     private final NacosProperties nacosProperties;
     private final ServiceListStore serviceListStore;
     private final ServiceBindingMapper bindingMapper;
+    private final ToolDescriptionService toolDescriptionService;
     private final TemplateValidator templateValidator;
     private final GatewayInternalClient internalClient;
     private final GatewayInstanceService instanceService;
@@ -224,6 +226,7 @@ public class McpServiceService {
         } catch (BizException e) {
             bindingMapper.delete(Wrappers.<ServiceBinding>lambdaQuery()
                     .eq(ServiceBinding::getMcpServiceName, name));
+            toolDescriptionService.removeByService(name);
             try {
                 serviceListStore.offline(name);
             } catch (Exception ex) {
@@ -295,7 +298,10 @@ public class McpServiceService {
             return List.of();
         }
         Map<String, ToolMeta> metaMap = ts.getToolsMeta() == null ? Map.of() : ts.getToolsMeta();
-        return ts.getTools().stream().map(t -> toToolView(t, metaMap.get(t.getName()))).toList();
+        Map<String, ToolDescriptionParts> descMap = toolDescriptionService.partsMap(name);
+        return ts.getTools().stream()
+                .map(t -> toToolView(t, metaMap.get(t.getName()), descMap.get(t.getName())))
+                .toList();
     }
 
     /**
@@ -373,6 +379,7 @@ public class McpServiceService {
         ts.getTools().add(toTool(request));
         ts.getToolsMeta().put(request.getName(), toMeta(request));
         updateToolSpec(d, ts);
+        toolDescriptionService.save(name, request.getName(), request.getDescriptionParts(), "manual");
     }
 
     @Audited(action = "tool.update", targetType = "tool", targetId = "#name + '/' + #toolName")
@@ -394,6 +401,7 @@ public class McpServiceService {
         ts.getTools().set(index, toTool(request));
         ts.getToolsMeta().put(toolName, toMeta(request));
         updateToolSpec(d, ts);
+        toolDescriptionService.save(name, toolName, request.getDescriptionParts(), "manual");
     }
 
     @Audited(action = "tool.delete", targetType = "tool", targetId = "#name + '/' + #toolName")
@@ -406,6 +414,7 @@ public class McpServiceService {
             throw new BizException(ErrorCode.VALIDATION_ERROR, "工具不存在: " + toolName);
         }
         updateToolSpec(d, ts);
+        toolDescriptionService.remove(name, toolName);
     }
 
     @Audited(action = "tool.toggle", targetType = "tool", targetId = "#name + '/' + #toolName")
@@ -626,9 +635,15 @@ public class McpServiceService {
     private Tool toTool(ToolUpsertRequest request) {
         Tool tool = new Tool();
         tool.setName(request.getName());
-        tool.setDescription(request.getDescription());
+        tool.setDescription(resolveDescription(request));
         tool.setInputSchema(request.getInputSchema());
         return tool;
+    }
+
+    /** 结构化描述优先；四段全空时回退到成品 description（兼容未升级的调用方）。 */
+    private String resolveDescription(ToolUpsertRequest request) {
+        String composed = toolDescriptionService.compose(request.getDescriptionParts());
+        return composed != null ? composed : request.getDescription();
     }
 
     private ToolMeta toMeta(ToolUpsertRequest request) {
@@ -640,10 +655,11 @@ public class McpServiceService {
         return meta;
     }
 
-    private Map<String, Object> toToolView(Tool tool, ToolMeta meta) {
+    private Map<String, Object> toToolView(Tool tool, ToolMeta meta, ToolDescriptionParts parts) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("name", tool.getName());
         view.put("description", tool.getDescription());
+        view.put("descriptionParts", parts);
         view.put("inputSchema", tool.getInputSchema());
         view.put("enabled", meta == null || meta.getEnabled() == null || meta.getEnabled());
         Object template = meta == null || meta.getTemplates() == null

@@ -1,6 +1,8 @@
 package com.xingshu.mcp.admin.service.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.util.List;
@@ -97,11 +99,41 @@ public final class ServiceModels {
     public static class ToolUpsertRequest {
         @NotBlank(message = "工具名不能为空")
         private String name;
+        /**
+         * 成品描述。仅作为向后兼容入口：descriptionParts 非空时以拼装结果为准，
+         * 否则原样写入 tools[].description。
+         */
         private String description;
         private Map<String, Object> inputSchema;
         private Boolean enabled = Boolean.TRUE;
         /** json-go-template 内容 */
         private Map<String, Object> requestTemplate;
+        /** 结构化描述；非空时拼装后覆盖 description */
+        @Valid
+        private ToolDescriptionParts descriptionParts;
+    }
+
+    /**
+     * 工具结构化描述片段（平台私有，不入 MCP 协议结构）。
+     *
+     * <p>只保留四段短文本，拼装规则见 {@code ToolDescriptionService#compose}。</p>
+     */
+    @Data
+    public static class ToolDescriptionParts {
+        /** 做什么：必填，一句话短句 */
+        @Size(max = 100, message = "「做什么」不能超过 100 字")
+        private String audience;
+        /** 何时用 */
+        @Size(max = 200, message = "「何时用」不能超过 200 字")
+        private String whenToUse;
+        /** 返回什么 */
+        @Size(max = 200, message = "「返回什么」不能超过 200 字")
+        private String returns;
+        /** 前置条件 / 注意事项 */
+        @Size(max = 200, message = "「注意事项」不能超过 200 字")
+        private String cautions;
+        /** 来源：manual/apidoc/ai。仅服务端回填（只读），作为入参时由保存逻辑按调用场景覆盖。 */
+        private String source;
     }
 
     /** 工具启停。 */

@@ -73,6 +73,7 @@ mindmap
       上线 / 下线
     工具管理
       工具列表
+      结构化描述（做什么 / 何时用 / 返回什么 / 注意事项）
       参数 Schema 编辑
       协议转化模版
       启用 / 停用
@@ -150,7 +151,7 @@ flowchart TB
 
 **分层原则**
 
-- **事实源分离**：MCP 服务与工具的**实体**以 Nacos 为准，不落库；MySQL 只存平台**私有数据**（用户、角色、审计、来源凭证、实例、导入草稿）。
+- **事实源分离**：MCP 服务与工具的**实体**以 Nacos 为准，不落库；MySQL 只存平台**私有数据**（用户、角色、审计、来源凭证、实例、导入草稿、工具结构化描述）。
 - **SPI 解耦**：`McpRegistry`、`ServiceListStore`、`ApiDocSource` 三个接口隔离外部依赖，换注册中心或换文档源不影响业务层。
 - **降级友好**：未配置 Nacos 或文档源时，相关接口返回**可读错误码**（`2020` / `3010`）而非启动失败，前端据此隐藏入口。
 
@@ -166,9 +167,9 @@ flowchart TB
 | **服务管理** | `/service` | 服务列表、状态、协议、工具数 |
 | **创建 / 编辑服务** | `/service/create`、`/service/:name/edit` | 服务名、描述、协议、后端绑定、分组 |
 | **服务详情** | `/service/:name` | 版本、发布状态、工具清单 |
-| **工具列表** | `/tool` | 全量工具检索 |
-| **工具编辑器** | `/service/:name/tool/:tool` | 参数 Schema 表编辑器 + 转化模版（Monaco） |
-| **接口导入** | `/apidoc` | 来源配置 → 浏览接口 → 勾选 → 草稿 → 发布 |
+| **工具列表** | `/tool` | 全量工具检索，按描述完整度（已完整 / 待完善）筛选 |
+| **工具编辑器** | `/service/:name/tool/:tool` | 结构化描述四段 + 参数 Schema 表编辑器 + 转化模版（Monaco） |
+| **接口导入** | `/apidoc` | 来源配置 → 浏览接口 → 勾选 → 草稿（逐条改工具名、补描述）→ 发布 |
 | **在线调试** | `/debug` | 实时工具浏览、按 Schema 生成表单、调用回显 |
 | **租户与密钥** | `/system/tenant` | 租户 / 分组限流配置，API Key 签发 / 轮换 / 吊销 |
 | **用户管理** | `/system/user` | 用户 CRUD、角色分配、重置密码 |
@@ -255,7 +256,7 @@ flowchart TB
 ```bash
 cd xingshu-admin
 
-mysql -u root -p < sql/schema.sql   # 建库 xingshu + 15 张表
+mysql -u root -p < sql/schema.sql   # 建库 xingshu + 16 张表
 mysql -u root -p < sql/data.sql     # 初始化角色 admin / developer / viewer
 ```
 
@@ -483,7 +484,7 @@ flowchart LR
 
 ## 数据模型
 
-15 张表，按职责分组：
+16 张表，按职责分组：
 
 ```mermaid
 erDiagram
@@ -521,6 +522,16 @@ erDiagram
         varchar backend_service_ref
         varchar server_group
         varchar owner
+    }
+    tool_descriptions {
+        bigint id PK
+        varchar service_name UK
+        varchar tool_name UK
+        varchar audience
+        varchar when_to_use
+        varchar returns
+        varchar cautions
+        varchar source
     }
     api_doc_sources {
         bigint id PK
@@ -606,6 +617,7 @@ erDiagram
 | 运行态 | `gateway_instances` | 监控轮询与调试目标，`base_url` 唯一 |
 | 消费端统计 | `gateway_consumer_stats` / `gateway_consumer_daily` | 跨网关重启的累计值（`reported_*` 作增量基线，管理端重启不重复累加）+ 按自然日趋势，保留 90 天 |
 | 业务元数据 | `service_bindings` | 与 Nacos 按 `mcp_service_name` 关联，`server_group` 决定归属分组 |
+| 工具描述 | `tool_descriptions` | 工具的结构化描述四段（做什么 / 何时用 / 返回什么 / 注意事项），保存时拼装成 `tools[].description` 下发 Nacos；`source` 标记来源（`manual` / `apidoc` / `ai`） |
 | 导入 | `api_doc_sources` / `import_drafts` | 接口文档来源（YApi / OpenAPI，凭证 AES 加密）+ 草稿（`DRAFT` → `PUBLISHED`） |
 | 调用方准入 | `gateway_tenants` / `gateway_api_keys` / `gateway_api_key_groups` / `gateway_group_limits` | 租户 → 密钥（只存 SHA-256 哈希 + 展示前缀）→ 分组授权（多对多）；分组限流总阀为可选覆盖，无记录时取该组密钥 `rpm` 之和 |
 | 调用明细 | `gateway_call_logs` | 只落 `tools/call` 与被拦截请求，含拒绝原因、耗时、租户/密钥快照，保留 90 天 |
@@ -614,6 +626,7 @@ erDiagram
 补充说明：
 
 - `gateway_api_key_groups.group_name`、`gateway_group_limits.group_name` 对应 `service_bindings.server_group`，靠应用层约定关联、**没有外键**，改分组名要两边同步。
+- `tool_descriptions` 按 `(service_name, tool_name)` 关联 Nacos 侧工具实体，同样**没有外键**：工具实体的准绳仍是 Nacos，这张表只存平台侧的结构化描述。四段拼装后的文本是 `tools[].description` 的唯一口径，Nacos 结构与网关无需改动；四段全空时回退为原 `description`，旧调用方行为不变。
 - `gateway_call_logs.instance_id` 是网关自报的实例标识（字符串），不是 `gateway_instances.id`；实例下线后历史明细仍保留。
 - `gateway_api_keys` 轮换时旧行置 `ROTATING` 并记录 `rotated_at`，24h 宽限期内新旧密钥都可用；宽限期结束后由网关按过期处理（管理端不主动改回 `REVOKED`）。
 
@@ -628,6 +641,7 @@ erDiagram
 | `upgrade-05-remove-sso-columns.sql` | 移除 SSO 相关列，改用本地账号 |
 | `upgrade-06-auth-ratelimit.sql` | 租户 / API Key / 分组授权与限流 / 调用明细 |
 | `upgrade-07-rename-api-doc-sources.sql` | `yapi_projects` → `api_doc_sources`，`import_drafts.yapi_project_id` → `source_id` |
+| `upgrade-08-tool-descriptions.sql` | 新增 `tool_descriptions`，工具结构化描述四段 |
 
 ---
 
@@ -655,7 +669,7 @@ erDiagram
 | 认证 | `/api/v1` | `health`、`auth/config`、`auth/login`、`auth/me`、`auth/logout`、`auth/password` |
 | 能力探测 | `/api/v1/capabilities` | 返回各 SPI 实现的 `{id, available, reason}` |
 | MCP 服务 | `/api/v1/mcp-services` | CRUD、`{name}/publish`、`/online`、`/offline` |
-| 工具 | `/api/v1/mcp-services/{name}/tools` | CRUD、`.../toggle` |
+| 工具 | `/api/v1/mcp-services/{name}/tools` | CRUD（含结构化描述 `descriptionParts`，四段拼装后写入 `tools[].description`）、`.../toggle` |
 | 模版 | `/api/v1/templates` | `validate` |
 | 接口导入 | `/api/v1/api-docs` | `sources`、`source-types`、`sources/{id}/cats`、`sources/{id}/interfaces`、`import/drafts` |
 | 调试 | `/api/v1/debug` | `{instanceId}/tools`、`{instanceId}/call` |

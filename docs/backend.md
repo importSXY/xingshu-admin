@@ -308,11 +308,13 @@ flowchart LR
 ## 数据库
 
 ```bash
-mysql -u root -p < ../sql/schema.sql   # 建库 + 15 张表（utf8mb4）
+mysql -u root -p < ../sql/schema.sql   # 建库 + 16 张表（utf8mb4）
 mysql -u root -p < ../sql/data.sql     # 初始化角色 admin/developer/viewer
 ```
 
-15 张表：`users`、`roles`、`user_roles`、`audit_logs`、`api_doc_sources`、`gateway_instances`、`service_bindings`、`import_drafts`、`gateway_consumer_stats`、`gateway_consumer_daily`、`gateway_tenants`、`gateway_api_keys`、`gateway_api_key_groups`、`gateway_group_limits`、`gateway_call_logs`。
+16 张表：`users`、`roles`、`user_roles`、`audit_logs`、`api_doc_sources`、`gateway_instances`、`service_bindings`、`tool_descriptions`、`import_drafts`、`gateway_consumer_stats`、`gateway_consumer_daily`、`gateway_tenants`、`gateway_api_keys`、`gateway_api_key_groups`、`gateway_group_limits`、`gateway_call_logs`。
+
+`tool_descriptions` 存工具的结构化描述四段（做什么 / 何时用 / 返回什么 / 注意事项），由 `ToolDescriptionService` 拼装后覆盖写入 Nacos 的 `tools[].description`；四段全空时回退为原始 `description`。
 
 详细字段与关系见 [管理平台 README 的数据模型](../README.md#数据模型)。
 

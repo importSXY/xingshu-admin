@@ -12,11 +12,13 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { WarningFilled, Folder, Link } from '@/components/icons'
+import ToolDescriptionFields from '@/components/ToolDescriptionFields.vue'
 import { apiDocApi } from '@/api/apidoc'
 import { serviceApi } from '@/api/service'
 import { confirmByName } from '@/composables/operation'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime, relativeTime } from '@/utils/format'
+import { isDescriptionComplete } from '@/utils/tool-description'
 import type {
   ApiDocSourcePayload,
   ApiDocSourceType,
@@ -100,6 +102,17 @@ const visibleInterfaces = computed(() =>
 const draftId = ref<number | null>(null)
 const draftTools = ref<DraftTool[]>([])
 const draftWarnings = ref<string[]>([])
+
+/** 正在展开描述编辑的工具行下标（用下标而非工具名，避开改名导致状态丢失） */
+const expandedDesc = ref<number[]>([])
+function toggleDesc(idx: number) {
+  const i = expandedDesc.value.indexOf(idx)
+  if (i >= 0) expandedDesc.value.splice(i, 1)
+  else expandedDesc.value.push(idx)
+}
+const incompleteCount = computed(
+  () => draftTools.value.filter((t) => !isDescriptionComplete(t.descriptionParts)).length
+)
 
 /* ---- 步骤 4 ---- */
 const targetService = ref('')
@@ -327,6 +340,7 @@ async function generateDraft() {
     // 拿全量草稿
     const full: ImportDraft = await apiDocApi.draft(created.draftId)
     draftTools.value = full.draft?.tools ?? []
+    expandedDesc.value = []
     if (full.draft?.warnings?.length) draftWarnings.value = full.draft.warnings
     step.value = 3
   } finally {
@@ -336,6 +350,23 @@ async function generateDraft() {
 
 function suggestName(t: DraftTool) {
   return t.name || `${(t.sourceMethod ?? 'get').toLowerCase()}_${(t.sourcePath ?? '').replace(/[^a-zA-Z0-9]+/g, '_')}`
+}
+
+/** 离开草稿预览前先落库：工具名与描述都是在这一步改的，直接跳转会丢改动 */
+async function goStep4() {
+  if (!draftId.value) {
+    step.value = 4
+    return
+  }
+  submitting.value = true
+  try {
+    await apiDocApi.updateDraft(draftId.value, { tools: draftTools.value, warnings: draftWarnings.value })
+    step.value = 4
+  } catch {
+    /* 拦截器已提示，停留在当前步骤 */
+  } finally {
+    submitting.value = false
+  }
 }
 
 async function publishDraft() {
@@ -628,9 +659,10 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
     <div v-show="step === 3" class="card">
       <div class="ch">
         <h2>草稿预览</h2>
-        <span class="hint">工具名可在行内修改，发布前请核对</span>
+        <span class="hint">工具名与描述可在行内修改；描述留空则只用接口标题</span>
         <div class="r">
           <span>{{ draftTools.length }} 个工具</span>
+          <span v-if="incompleteCount">· {{ incompleteCount }} 条描述待完善</span>
         </div>
       </div>
       <div v-if="unmappedCount" class="alert" style="margin: 0 0 10px">
@@ -647,27 +679,42 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
         <table>
           <thead>
             <tr>
-              <th style="width: 260px">工具名（可修改）</th>
+              <th style="width: 240px">工具名（可修改）</th>
               <th style="width: 80px">方法</th>
               <th>路径</th>
-              <th style="width: 240px">未映射字段</th>
+              <th style="width: 140px">描述</th>
+              <th style="width: 200px">未映射字段</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in draftTools" :key="row.name + (row.sourcePath ?? '')">
-              <td>
-                <input v-model="row.name" class="inp" style="height: 26px; font-size: var(--fs-xs)" :placeholder="suggestName(row)" />
-              </td>
-              <td><span class="mono">{{ row.sourceMethod ?? '--' }}</span></td>
-              <td><span class="mono">{{ row.sourcePath ?? '--' }}</span></td>
-              <td>
-                <span v-if="row._unmapped && Object.keys(row._unmapped).length" class="warn-text">
-                  <el-icon><WarningFilled /></el-icon>
-                  {{ Object.keys(row._unmapped).join('、') }}
-                </span>
-                <span v-else class="dim">全部已映射</span>
-              </td>
-            </tr>
+            <template v-for="(row, idx) in draftTools" :key="idx">
+              <tr>
+                <td>
+                  <input v-model="row.name" class="inp" style="height: 26px; font-size: var(--fs-xs)" :placeholder="suggestName(row)" />
+                </td>
+                <td><span class="mono">{{ row.sourceMethod ?? '--' }}</span></td>
+                <td><span class="mono">{{ row.sourcePath ?? '--' }}</span></td>
+                <td>
+                  <button class="lnk" type="button" @click="toggleDesc(idx)">
+                    <span class="dot" :class="isDescriptionComplete(row.descriptionParts) ? 'ok' : 'warn'"></span>
+                    {{ isDescriptionComplete(row.descriptionParts) ? '已完整' : '待完善' }}
+                    <span class="dim">{{ expandedDesc.includes(idx) ? '收起' : '编辑' }}</span>
+                  </button>
+                </td>
+                <td>
+                  <span v-if="row._unmapped && Object.keys(row._unmapped).length" class="warn-text">
+                    <el-icon><WarningFilled /></el-icon>
+                    {{ Object.keys(row._unmapped).join('、') }}
+                  </span>
+                  <span v-else class="dim">全部已映射</span>
+                </td>
+              </tr>
+              <tr v-if="expandedDesc.includes(idx)" class="desc-edit-row">
+                <td colspan="5">
+                  <ToolDescriptionFields v-model="row.descriptionParts" compact />
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -761,7 +808,9 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
         <button v-if="step === 2" class="btn pri" type="button" :disabled="submitting" @click="generateDraft">
           {{ submitting ? '生成中…' : '生成草稿' }}
         </button>
-        <button v-if="step === 3" class="btn pri" type="button" @click="step = 4">下一步</button>
+        <button v-if="step === 3" class="btn pri" type="button" :disabled="submitting" @click="goStep4">
+          下一步
+        </button>
         <button v-if="step === 4" class="btn pri" type="button" :disabled="submitting" @click="publishDraft">
           {{ submitting ? '发布中…' : '发布到服务' }}
         </button>
@@ -780,6 +829,37 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
 </template>
 
 <style scoped>
+/* 描述列：完整度圆点 + 展开编辑入口 */
+.lnk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--c-text);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.lnk:hover .dim {
+  color: var(--c-accent, #409eff);
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+.dot.ok {
+  background: var(--c-ok, #52c41a);
+}
+.dot.warn {
+  background: var(--c-warn, #faad14);
+}
+.desc-edit-row > td {
+  padding: 12px 16px 16px;
+  background: var(--c-bg-subtle, rgba(255, 255, 255, 0.03));
+}
 .narrow {
   max-width: 720px;
 }
