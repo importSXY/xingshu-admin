@@ -309,7 +309,7 @@ onMounted(async () => {
                 <td>
                   <span class="mono" style="font-size: var(--fs-xs)">{{ row.requestId }}</span>
                 </td>
-                <td><span class="sname tool-n" :title="row.toolName">{{ row.toolName || row.method || '--' }}</span></td>
+                <td><span class="sname tool-n" v-tip="row.toolName">{{ row.toolName || row.method || '--' }}</span></td>
                 <td class="mono">{{ row.serverGroup || '--' }}</td>
                 <td>{{ row.tenantName || '--' }}</td>
                 <td>{{ row.clientName || '--' }}</td>

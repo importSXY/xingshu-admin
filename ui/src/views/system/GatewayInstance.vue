@@ -305,6 +305,171 @@ const activeConsumerCount = computed(() => consumers.value.filter((c) => c.activ
 /** 无消费端时占位节点与控制面/消费端同高居中，连线仍落在 50% */
 const emptyConTop = computed(() => Math.max(0, topoLayout.value.contentH / 2 - CON_CARD_H / 2))
 
+/* ---- 节点详情：悬停只给概览，点击才展开全量（拓扑本身太窄，塞不下） ---- */
+interface DetailRow {
+  label: string
+  value: string
+  /** 地址、工具名这类机器可读的值用等宽字体 */
+  mono?: boolean
+  tone?: GwTone
+}
+interface NodeDetail {
+  kindText: string
+  name: string
+  sub: string
+  /** 状态词按节点类型说人话：实例说 ONLINE，消费端说活跃/静默 */
+  state: string
+  tone: GwTone
+  rows: DetailRow[]
+  listLabel?: string
+  list?: string[]
+  trend?: Array<{ date: string; requests: number }>
+}
+
+const detail = ref<NodeDetail | null>(null)
+const detailVisible = ref(false)
+
+function openDetail(d: NodeDetail): void {
+  detail.value = d
+  detailVisible.value = true
+}
+
+function rateToneOf(rate: number): GwTone {
+  return rate >= 99.5 ? 'ok' : rate >= 95 ? 'dim' : 'bad'
+}
+
+/** 控制面：集群汇总，补上节点上放不下的调用口径与健康度 */
+function openControl(): void {
+  const ov = overview.value
+  const sr = ov?.successRate ?? 0
+  openDetail({
+    kindText: 'CONTROL PLANE',
+    name: '星枢管理平台',
+    sub: '/mcp 控制面 · 提供发布 / 上线 / 审计',
+    state: '运行中',
+    tone: 'ok',
+    rows: [
+      {
+        label: '实例',
+        value: `${ov?.instances.total ?? total.value} 个 · 在线 ${ov?.instances.online ?? online.value} · 离线 ${
+          ov?.instances.offline ?? offlineCount.value
+        } · 禁用 ${ov?.instances.disabled ?? disabledCount.value}`
+      },
+      {
+        label: '服务 / 工具',
+        value: `${ov?.serviceCount ?? serviceNames.value.length} 个 · ${ov?.totalTools ?? totalTools.value} 个`
+      },
+      { label: '累计调用', value: `${formatNumber(ov?.totalCalls ?? 0)} 次` },
+      { label: '成功率', value: `${sr.toFixed(1)}%`, tone: rateToneOf(sr) },
+      { label: '平均 / 峰值延迟', value: `${ov?.avgLatencyMs ?? 0} ms · ${ov?.maxLatencyMs ?? 0} ms` },
+      {
+        label: '近 1 小时',
+        value: `${formatNumber(ov?.hourCallCount ?? 0)} 次 · 失败 ${formatNumber(ov?.hourFailCount ?? 0)}`,
+        tone: ov?.hourFailCount ? 'bad' : undefined
+      },
+      { label: '虚拟分组', value: `${groups.value.length} 组（按调用量取前 5）` },
+      { label: '刷新时间', value: ov?.updatedAt ? timeText(ov.updatedAt) : '--' }
+    ],
+    listLabel: '已生效服务',
+    list: serviceNames.value
+  })
+}
+
+/** 网关实例：把配置态与运行态合到一起，故障时第一眼能看到原因 */
+function openGateway(g: TopoSection): void {
+  const row = rows.value.find((r) => r.id === g.id)
+  const m = runtime(g.id)
+  const st = row ? statusOf(row) : 'UNKNOWN'
+  const fails = m?.consecutiveFailures ?? 0
+  openDetail({
+    kindText: 'GATEWAY INSTANCE',
+    name: g.name,
+    sub: row?.baseUrl ?? m?.baseUrl ?? '--',
+    state: st === 'UNKNOWN' ? '--' : st,
+    tone: g.tone,
+    rows: [
+      { label: '运行状态', value: st === 'UNKNOWN' ? '--' : st, tone: g.tone },
+      { label: '环境', value: row?.envTag ?? m?.envTag ?? '--', mono: true },
+      { label: '服务 / 工具', value: `${g.serviceCount} 个 · ${g.toolLabel}` },
+      { label: '连续失败', value: `${fails} 次`, tone: fails ? 'bad' : 'ok' },
+      { label: '最近成功', value: m?.lastSuccessTime ? timeText(m.lastSuccessTime) : '--' },
+      { label: '最近错误', value: m?.lastError || '--', tone: m?.lastError ? 'bad' : undefined },
+      {
+        label: '内部令牌',
+        value: row?.hasToken ? `已登记 · 末 4 位 ${row.internalTokenHint ?? ''}` : '未登记',
+        mono: true,
+        tone: row?.hasToken ? undefined : 'bad'
+      },
+      {
+        label: '创建 / 更新',
+        value: `${row?.createdAt ? timeText(row.createdAt) : '--'} / ${row?.updatedAt ? timeText(row.updatedAt) : '--'}`
+      },
+      { label: '轮询口径', value: '每 10 秒拉取 serviceList 与 tools/list' }
+    ],
+    listLabel: '服务清单',
+    list: m?.serviceList ?? []
+  })
+}
+
+/** 服务分组：卡片上只有三个数，这里补工具清单与失败量 */
+function openService(g: TopoSection, card: TopoCard): void {
+  const svc = runtime(g.id)?.services?.find((s) => s.service === card.service)
+  const calls = svc?.calls ?? 0
+  const fail = svc ? Math.max(0, calls - Math.round((calls * (svc.successRate ?? 0)) / 100)) : null
+  openDetail({
+    kindText: 'SERVICE GROUP',
+    name: card.service,
+    sub: `归属实例 · ${g.name}`,
+    state: card.rate >= 99.5 ? '健康' : card.rate >= 95 ? '有波动' : '异常',
+    tone: card.rate >= 99.5 ? 'ok' : card.rate >= 95 ? 'dim' : 'bad',
+    rows: [
+      { label: '工具数', value: card.toolText },
+      { label: '调用次数', value: `${card.callsText} 次` },
+      { label: '成功率', value: `${card.rateText}%`, tone: rateToneOf(card.rate) },
+      { label: '失败次数', value: fail == null ? '--' : `${formatNumber(fail)} 次`, tone: fail ? 'bad' : undefined },
+      { label: '归属实例', value: `${g.name}（${g.label}）` }
+    ],
+    listLabel: '工具清单',
+    list: svc?.tools ?? []
+  })
+}
+
+/** 消费端：把 hover 里那几行拆开看，再补最近 7 天的请求走势 */
+function openConsumer(key: string): void {
+  const c = consumers.value.find((x) => x.name === key)
+  if (!c) {
+    return
+  }
+  openDetail({
+    kindText: 'DATA CONSUMER',
+    name: c.name,
+    sub: c.userAgent || '未上报 User-Agent',
+    state: c.active ? '活跃' : '静默',
+    tone: c.active ? 'ok' : 'dim',
+    rows: [
+      { label: '活跃', value: c.active ? '近 5 分钟内有请求' : '已静默', tone: c.active ? 'ok' : 'dim' },
+      { label: '累计请求', value: `${formatNumber(c.requests ?? 0)} 次` },
+      { label: '累计失败', value: `${formatNumber(c.failures ?? 0)} 次`, tone: c.failures ? 'bad' : 'ok' },
+      { label: '来源地址', value: c.address || '--', mono: true },
+      { label: '命中实例', value: c.instances?.join('、') || '--' },
+      {
+        label: '首次 / 最近',
+        value: `${c.firstSeen ? timeText(c.firstSeen) : '--'} / ${c.lastSeen ? timeText(c.lastSeen) : '--'}`
+      }
+    ],
+    listLabel: 'MCP 端点',
+    list: c.endpoints ?? [],
+    trend: c.trend ?? []
+  })
+}
+
+/** 迷你趋势柱高：按 7 天最大值归一，0 值也给 2px 才能看出「那天没有调用」 */
+function trendBarH(n: number): string {
+  const list = detail.value?.trend ?? []
+  const max = Math.max(1, ...list.map((p) => p.requests))
+  return `${Math.max(2, Math.round((n / max) * 34))}px`
+}
+
 /* 列边界（与 .canvas 的 15/8/12/11/17/19/18% 栅格一一对应） */
 const X = { cp: 15, bus1: 19, gwL: 23, gwR: 35, bus2: 40.5, grpL: 46, grpR: 63, bus3: 72.5, con: 82 }
 const topoPaths = computed(() => {
@@ -612,7 +777,16 @@ async function remove(row: GatewayInstance) {
         </svg>
 
         <div class="lane col-cp">
-          <div class="node cp">
+          <div
+            class="node cp clickable"
+            role="button"
+            tabindex="0"
+            aria-haspopup="dialog"
+            aria-label="查看控制面详情"
+            @click="openControl"
+            @keydown.enter.prevent="openControl"
+            @keydown.space.prevent="openControl"
+          >
             <div class="tg">CONTROL PLANE</div>
             <b>星枢管理平台</b>
             <div class="m">admin-service · 发布 / 上线 / 审计</div>
@@ -623,10 +797,17 @@ async function remove(row: GatewayInstance) {
           <div
             v-for="g in topoLayout.sections"
             :key="g.id"
-            class="gw"
+            class="gw clickable"
             :class="{ bad: g.tone === 'bad' }"
             :style="{ top: g.center - 22 + 'px', borderLeftColor: g.color }"
-            :title="g.toolsTitle"
+            role="button"
+            tabindex="0"
+            aria-haspopup="dialog"
+            :aria-label="`查看实例 ${g.name} 详情`"
+            v-tip="g.toolsTitle"
+            @click="openGateway(g)"
+            @keydown.enter.prevent="openGateway(g)"
+            @keydown.space.prevent="openGateway(g)"
           >
             <div class="r1">
               <i
@@ -634,7 +815,7 @@ async function remove(row: GatewayInstance) {
                   background: g.tone === 'ok' ? 'var(--success)' : g.tone === 'bad' ? 'var(--danger)' : 'var(--c-dim)'
                 }"
               ></i>
-              <span :title="g.name">{{ g.name }}</span>
+              <span v-tip="g.name">{{ g.name }}</span>
               <em :class="g.tone">{{ g.label }}</em>
             </div>
             <div class="r2">{{ g.serviceCount }} 服务 · {{ g.toolLabel }}</div>
@@ -644,7 +825,7 @@ async function remove(row: GatewayInstance) {
 
         <div class="lane col-grp abs">
           <template v-for="g in topoLayout.sections" :key="g.id">
-            <div class="sec-tag" :style="{ top: g.top + 'px', '--sec-color': g.color }" :title="g.toolsTitle">
+            <div class="sec-tag" :style="{ top: g.top + 'px', '--sec-color': g.color }" v-tip="g.toolsTitle">
               <i></i>
               <span>{{ g.name }}</span>
               <em>{{ g.toolLabel }}</em>
@@ -652,12 +833,19 @@ async function remove(row: GatewayInstance) {
             <div
               v-for="c in g.cards"
               :key="c.service"
-              class="grp"
+              class="grp clickable"
               :style="{ top: c.top + 'px', borderLeftColor: g.color }"
-              :title="c.toolsText"
+              role="button"
+              tabindex="0"
+              aria-haspopup="dialog"
+              :aria-label="`查看服务 ${c.service} 详情`"
+              v-tip="c.toolsText"
+              @click="openService(g, c)"
+              @keydown.enter.prevent="openService(g, c)"
+              @keydown.space.prevent="openService(g, c)"
             >
               <div class="t">
-                <b :title="c.service">{{ c.service }}</b>
+                <b v-tip="c.service">{{ c.service }}</b>
                 <em>{{ c.toolText }}</em>
               </div>
               <div class="d">{{ c.callsText }} 次 · 成功率 {{ c.rateText }}%</div>
@@ -680,13 +868,20 @@ async function remove(row: GatewayInstance) {
           <div
             v-for="(c, i) in conNodes"
             :key="c.key"
-            class="node data con"
+            class="node data con clickable"
             :class="{ dim: !c.active }"
             :style="{ top: c.top + 'px' }"
-            :title="c.title"
+            role="button"
+            tabindex="0"
+            aria-haspopup="dialog"
+            :aria-label="`查看消费端 ${c.name} 详情`"
+            v-tip="c.title"
+            @click="openConsumer(c.key)"
+            @keydown.enter.prevent="openConsumer(c.key)"
+            @keydown.space.prevent="openConsumer(c.key)"
           >
             <div class="tg">{{ i === 0 ? `DATA CONSUMERS · ${consumerTotal}` : 'MCP CLIENT' }}</div>
-            <b :title="c.name">{{ c.name }}</b>
+            <b v-tip="c.name">{{ c.name }}</b>
             <div class="m">累计 {{ c.requestsText }} 次 · {{ c.seenText }}</div>
           </div>
           <div v-if="!conNodes.length" class="node data con empty-con" :style="{ top: emptyConTop + 'px' }">
@@ -801,7 +996,7 @@ async function remove(row: GatewayInstance) {
               <td class="num" :style="{ color: (runtime(row.id)?.consecutiveFailures ?? 0) > 0 ? 'var(--danger-text)' : undefined }">
                 {{ runtime(row.id)?.consecutiveFailures ?? 0 }}
               </td>
-              <td class="num" :title="timeText(runtime(row.id)?.lastSuccessTime)">
+              <td class="num" v-tip="timeText(runtime(row.id)?.lastSuccessTime)">
                 {{ relativeTime(runtime(row.id)?.lastSuccessTime) }}
               </td>
               <td :style="{ color: runtime(row.id)?.lastError ? 'var(--danger-text)' : undefined }">
@@ -859,7 +1054,7 @@ async function remove(row: GatewayInstance) {
               <span
                 v-if="row.hasToken"
                 class="mono dim"
-                :title="`已登记，末 4 位 ${row.internalTokenHint ?? ''}`"
+                v-tip="`已登记，末 4 位 ${row.internalTokenHint ?? ''}`"
               >****{{ row.internalTokenHint }}</span>
               <span v-else class="mono dim">未登记</span>
             </td>
@@ -871,7 +1066,7 @@ async function remove(row: GatewayInstance) {
                   role="switch"
                   :aria-checked="row.status === 'ENABLED'"
                   :class="{ on: row.status === 'ENABLED' }"
-                  :title="row.status === 'ENABLED' ? '点击禁用（暂停轮询）' : '点击启用'"
+                  v-tip="row.status === 'ENABLED' ? '点击禁用（暂停轮询）' : '点击启用'"
                   @click="requestToggle(row)"
                 ></button>
                 <span class="dim">{{ row.status === 'ENABLED' ? '启用' : '禁用' }}</span>
@@ -880,10 +1075,10 @@ async function remove(row: GatewayInstance) {
             <td class="num">{{ svcCount(row) }}</td>
             <td>
               <div class="row-act">
-                <button type="button" title="编辑" aria-label="编辑" @click="openDialog(row)">
+                <button type="button" v-tip="'编辑'" aria-label="编辑" @click="openDialog(row)">
                   <Edit />
                 </button>
-                <button class="danger" type="button" title="删除" aria-label="删除" @click="remove(row)">
+                <button class="danger" type="button" v-tip="'删除'" aria-label="删除" @click="remove(row)">
                   <Delete />
                 </button>
               </div>
@@ -947,6 +1142,51 @@ async function remove(row: GatewayInstance) {
         <el-button type="primary" :loading="saving" @click="save">{{ editing ? '保存修改' : '添加实例' }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 拓扑节点详情：点节点展开，避免长清单挤在窄列里 -->
+    <el-dialog v-model="detailVisible" class="node-detail" width="560px">
+      <template #header>
+        <div v-if="detail" class="nd-head">
+          <div class="nd-meta">
+            <span class="nd-kind mono">{{ detail.kindText }}</span>
+            <i class="nd-dot" :class="detail.tone"></i>
+            <span class="nd-state" :class="detail.tone">{{ detail.state }}</span>
+          </div>
+          <h3>{{ detail.name }}</h3>
+          <p class="nd-sub mono">{{ detail.sub }}</p>
+        </div>
+      </template>
+      <div v-if="detail" class="nd-body">
+        <dl class="nd-rows">
+          <div v-for="r in detail.rows" :key="r.label" class="nd-row">
+            <dt>{{ r.label }}</dt>
+            <dd :class="[{ mono: r.mono }, r.tone ? 't-' + r.tone : '']">{{ r.value }}</dd>
+          </div>
+        </dl>
+        <section v-if="detail.list?.length" class="nd-block">
+          <h4>{{ detail.listLabel }}<span class="nd-count">{{ detail.list.length }}</span></h4>
+          <div class="nd-chips">
+            <span v-for="t in detail.list ?? []" :key="t" class="nd-chip mono">{{ t }}</span>
+          </div>
+        </section>
+        <section v-if="detail.trend?.length" class="nd-block">
+          <h4>近 7 天请求<span class="nd-count">{{ detail.trend.length }} 天</span></h4>
+          <div class="nd-trend">
+            <div
+              v-for="p in detail.trend ?? []"
+              :key="p.date"
+              class="nd-bar"
+              :style="{ height: trendBarH(p.requests) }"
+              v-tip="`${p.date} · ${p.requests} 次`"
+            ></div>
+          </div>
+        </section>
+        <p v-if="!detail.list?.length && !detail.trend?.length" class="nd-empty">没有更多可展开的信息</p>
+      </div>
+      <template #footer>
+        <el-button @click="detailVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -992,5 +1232,163 @@ async function remove(row: GatewayInstance) {
 }
 .probe-msg.bad {
   color: var(--danger-text);
+}
+
+/* ---- 拓扑节点：可点击的视觉与键盘焦点 ----
+ * 悬停只提亮边框、不做位移：节点是绝对定位的，位移会让连线落点看起来错位。 */
+.clickable {
+  cursor: pointer;
+  transition:
+    border-color var(--duration-hover) var(--ease-out-expo),
+    box-shadow var(--duration-hover) var(--ease-out-expo);
+}
+.clickable:hover {
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--border-default));
+  box-shadow: var(--shadow-card-hover);
+}
+.clickable:active {
+  box-shadow: none;
+}
+.clickable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- 节点详情弹框 ---- */
+.nd-head {
+  padding-right: 8px;
+}
+.nd-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nd-kind {
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.09em;
+  color: var(--text-tertiary);
+}
+.nd-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.nd-dot.ok {
+  background: var(--success);
+}
+.nd-dot.bad {
+  background: var(--danger);
+}
+.nd-state {
+  font-size: var(--fs-2xs);
+  color: var(--text-tertiary);
+}
+.nd-state.ok {
+  color: var(--success-text);
+}
+.nd-state.bad {
+  color: var(--danger-text);
+}
+.nd-head h3 {
+  margin: 6px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+.nd-sub {
+  margin: 3px 0 0;
+  font-size: var(--fs-2xs);
+  color: var(--text-tertiary);
+  word-break: break-all;
+}
+.nd-rows {
+  margin: 0;
+}
+.nd-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-default);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.nd-row:last-child {
+  border-bottom: 0;
+}
+.nd-row dt {
+  color: var(--text-tertiary);
+}
+.nd-row dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.nd-row dd.mono {
+  font-family: var(--font-mono);
+}
+.t-ok {
+  color: var(--success-text);
+}
+.t-bad {
+  color: var(--danger-text);
+}
+.t-dim {
+  color: var(--text-tertiary);
+}
+.nd-block {
+  margin-top: 14px;
+}
+.nd-block h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+.nd-count {
+  font-family: var(--font-mono);
+  letter-spacing: 0;
+}
+.nd-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 176px;
+  overflow: auto;
+}
+.nd-chip {
+  padding: 2px 7px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  line-height: 1.7;
+  word-break: break-all;
+}
+.nd-trend {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 40px;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--border-default);
+}
+.nd-bar {
+  flex: 1;
+  min-width: 6px;
+  border-radius: 2px 2px 0 0;
+  background: color-mix(in oklab, var(--accent) 62%, transparent);
+}
+.nd-empty {
+  margin: 14px 0 0;
+  font-size: var(--fs-2xs);
+  color: var(--text-tertiary);
 }
 </style>

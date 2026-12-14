@@ -617,7 +617,7 @@ function goService(row: { service: string }) {
           <div class="card">
             <div class="ch"><h2>调用量 Top 工具</h2><div class="r"><span>近 1 小时</span></div></div>
             <div v-for="t in callsTop" :key="t.full" class="tt">
-              <span class="n" :title="t.full">{{ t.name }}</span>
+              <span class="n" v-tip="t.full">{{ t.name }}</span>
               <span class="v">{{ abbrNumber(t.total) }}</span>
               <div class="tr"><i :style="{ width: `${t.pct}%` }"></i></div>
             </div>
@@ -628,7 +628,7 @@ function goService(row: { service: string }) {
             <div class="err">
               <div v-for="e in errorRows" :key="e.service" class="erow">
                 <div class="t"><b>{{ e.service }}</b><em>{{ e.failCount }} 次</em></div>
-                <div class="m" :title="e.lastError">{{ e.lastError || '调用失败' }}</div>
+                <div class="m" v-tip="e.lastError">{{ e.lastError || '调用失败' }}</div>
               </div>
               <div v-if="!errorRows.length" class="empty" style="border: 0; margin-top: 6px">近 1 小时没有调用失败</div>
             </div>

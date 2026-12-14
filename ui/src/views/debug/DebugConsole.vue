@@ -442,7 +442,7 @@ watch(instanceId, () => {
               class="titem"
               type="button"
               :class="{ on: current?.name === t.name }"
-              :title="t.name"
+              v-tip="t.name"
               @click="chooseTool(t)"
             >
               <span class="n">{{ shortName(t.name) }}</span>

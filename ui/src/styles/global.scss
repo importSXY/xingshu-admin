@@ -314,3 +314,36 @@ a:hover {
     animation: none;
   }
 }
+
+/* 悬浮提示（v-tip）：替代原生 title 的白底黑框，跟随主题令牌，结构靠边框而非阴影 */
+.tip-layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 4000;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 6px 9px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  font-weight: 400;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow-overlay);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-9999px, -9999px);
+  transition: opacity 0.12s ease;
+}
+.tip-layer.is-on {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tip-layer {
+    transition: none;
+  }
+}

@@ -852,14 +852,14 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
                   <el-icon class="proj-icon"><Folder /></el-icon>
                   <div class="src-main">
                     <span class="proj-name">{{ row.name }}</span>
-                    <span class="src-addr" :title="sourceAddress(row)">{{ sourceAddress(row) }}</span>
+                    <span class="src-addr" v-tip="sourceAddress(row)">{{ sourceAddress(row) }}</span>
                   </div>
                 </div>
               </td>
               <td><span class="chip">{{ sourceLabel(row.sourceType) }}</span></td>
               <td class="dim">{{ row.tokenMask || '未配置' }}</td>
               <!-- 只留相对时间，完整时刻放 title：两段拼起来会折行 -->
-              <td class="dim" :title="formatDateTime(row.createdAt)">{{ relativeTime(row.createdAt) }}</td>
+              <td class="dim" v-tip="formatDateTime(row.createdAt)">{{ relativeTime(row.createdAt) }}</td>
               <td style="text-align: right">
                 <template v-if="canManageSource(row)">
                   <button class="btn sm" type="button" @click.stop="openSourceDialog(row)">编辑</button>
@@ -1031,7 +1031,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
             class="btn"
             type="button"
             :disabled="aiBusy"
-            :title="`一次补齐工具名、工具描述与参数说明；已手工命名的 ${manualNames.length} 行会跳过`"
+            v-tip="`一次补齐工具名、工具描述与参数说明；已手工命名的 ${manualNames.length} 行会跳过`"
             @click="aiFillAll"
           >
             {{ aiBusy ? `AI 补全中：${aiProgress || '处理中…'}` : 'AI 一键补全' }}
@@ -1076,21 +1076,21 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
                         class="inp"
                         style="height: 26px; font-size: var(--fs-xs)"
                         :placeholder="suggestName(row)"
-                        :title="aiNaming[idx] ? `AI 命名理由：${aiNaming[idx]}` : undefined"
+                        v-tip="aiNaming[idx] ? `AI 命名理由：${aiNaming[idx]}` : undefined"
                         @input="markManual(idx)"
                       />
                       <button
                         v-if="aiTouched.includes(idx)"
                         class="chip ghost name-undo"
                         type="button"
-                        title="还原为机械名（方法_路径）"
+                        v-tip="'还原为机械名（方法_路径）'"
                         @click="restoreName(idx)"
                       >还原</button>
                     </div>
                   </div>
                 </td>
                 <td><span class="mono">{{ row.sourceMethod ?? '--' }}</span></td>
-                <td class="path-cell" :title="row.sourcePath ?? ''">
+                <td class="path-cell" v-tip="row.sourcePath ?? ''">
                   <span class="mono">{{ row.sourcePath ?? '--' }}</span>
                 </td>
                 <td>
@@ -1121,7 +1121,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
                     </div>
                     <div class="ai-params-list">
                       <div v-for="p in paramsOf(row)" :key="p.name" class="ai-param-row">
-                        <span class="mono ai-param-name" :title="p.name">{{ p.name }}</span>
+                        <span class="mono ai-param-name" v-tip="p.name">{{ p.name }}</span>
                         <span class="dim ai-param-type">{{ p.type }}{{ p.required ? ' · 必填' : '' }}</span>
                         <input
                           class="inp ai-param-inp"
@@ -1182,7 +1182,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
                   class="btn dup-btn"
                   type="button"
                   :disabled="!targetService || dupBusy"
-                  :title="targetService ? '与目标服务已有工具比对，找出同一件事的两种封装' : '先选择目标服务再查重'"
+                  v-tip="targetService ? '与目标服务已有工具比对，找出同一件事的两种封装' : '先选择目标服务再查重'"
                   @click="checkDuplicates"
                 >
                   {{ dupBusy ? '查重中…' : 'AI 语义查重' }}
@@ -1196,7 +1196,7 @@ function parseFailed(s: string | { name?: string; reason?: string }): { name: st
                 <span class="mono">{{ p.draftName }}</span>
                 <span class="dim">↔</span>
                 <span class="mono">{{ p.existingName }}</span>
-                <span class="dup-reason" :title="p.reason">{{ p.reason }}</span>
+                <span class="dup-reason" v-tip="p.reason">{{ p.reason }}</span>
               </div>
               <div class="dup-actions">
                 <button class="btn ghost dup-dismiss" type="button" @click="dismissDuplicates">确认不重复</button>

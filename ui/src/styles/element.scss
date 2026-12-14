@@ -290,6 +290,22 @@ html.dark .el-button.is-text.el-button--primary {
   background: var(--danger-subtle);
 }
 
+/* 悬浮提示（el-tooltip）：与 v-tip 同一套视觉，替掉 Element 默认的黑底白字 */
+.el-popper.is-dark {
+  padding: 6px 9px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  box-shadow: var(--shadow-overlay);
+}
+.el-popper.is-dark .el-popper__arrow::before {
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+}
+
 /* 下拉菜单（表格 ⋮ 更多操作）：浮层与全局 token 对齐 */
 .el-dropdown__popper.el-popper,
 .el-dropdown__popper.el-popper .el-popper__arrow::before {

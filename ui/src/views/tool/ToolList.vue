@@ -157,7 +157,7 @@ async function onDelete(row: ToolRow) {
           <el-option label="已启用" value="enabled" />
           <el-option label="已停用" value="disabled" />
         </el-select>
-        <el-select v-model="descFilter" style="width: 130px" :title="`共 ${incompleteCount} 个工具描述待完善`">
+        <el-select v-model="descFilter" style="width: 130px" v-tip="`共 ${incompleteCount} 个工具描述待完善`">
           <el-option label="描述：全部" value="all" />
           <el-option label="描述：待完善" value="incomplete" />
           <el-option label="描述：已完整" value="complete" />

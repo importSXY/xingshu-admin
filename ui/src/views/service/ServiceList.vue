@@ -383,7 +383,7 @@ onBeforeUnmount(() => {
             :class="{ sel: selected?.name === row.name, warn: issueNames.has(row.name) }"
             @click="selectSvc(row)"
           >
-            <div class="nm" :title="row.name">{{ row.name }}</div>
+            <div class="nm" v-tip="row.name">{{ row.name }}</div>
             <div class="ds">{{ row.description || '暂无描述' }}</div>
             <div class="mid">
               <div class="big">{{ row.toolCount }}<span>工具</span></div>
@@ -427,7 +427,7 @@ onBeforeUnmount(() => {
                   <tr>
                     <th>服务</th>
                     <th style="width: 40px; text-align: right">工具</th>
-                    <th style="width: 60px; text-align: right" title="近 1 分钟调用量">调用</th>
+                    <th style="width: 60px; text-align: right" v-tip="'近 1 分钟调用量'">调用</th>
                     <th style="width: 66px; text-align: right">成功率</th>
                     <th style="width: 64px">状态</th>
                     <th style="width: 148px">操作</th>
@@ -444,11 +444,11 @@ onBeforeUnmount(() => {
                     <td>
                       <div
                         class="sname sg-svc-name"
-                        :title="row.owner ? '负责人：' + row.owner : ''"
+                        v-tip="row.owner ? '负责人：' + row.owner : ''"
                       >
                         {{ row.name }}
                       </div>
-                      <div class="dim sg-svc-desc" :title="row.description || ''">
+                      <div class="dim sg-svc-desc" v-tip="row.description || ''">
                         {{ row.version ? 'v' + row.version : '--' }} · {{ row.description || '暂无描述' }}
                       </div>
                     </td>
@@ -526,7 +526,7 @@ onBeforeUnmount(() => {
                   class="btn sm"
                   :class="{ pri: i === candidateIndex }"
                   type="button"
-                  :title="c.url"
+                  v-tip="c.url"
                   @click="candidateIndex = i"
                 >
                   {{ c.name }}<template v-if="c.envTag"> · {{ c.envTag }}</template>

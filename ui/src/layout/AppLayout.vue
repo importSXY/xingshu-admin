@@ -134,6 +134,16 @@ const isProd = computed(() => auth.envTag === 'PROD')
 
 const { isDark, toggleTheme } = useTheme()
 
+/** 窄屏侧栏收成图标轨：只有这时文字不可见，才需要悬浮提示补语义 */
+const rail = ref(false)
+const railQuery = window.matchMedia('(max-width: 1080px)')
+function syncRail() {
+  rail.value = railQuery.matches
+}
+syncRail()
+railQuery.addEventListener('change', syncRail)
+onBeforeUnmount(() => railQuery.removeEventListener('change', syncRail))
+
 const healthOk = computed(() => app.instances.length > 0 && app.onlineCount === app.instances.length)
 const healthText = computed(() => {
   const total = app.instances.length
@@ -191,7 +201,8 @@ const initials = computed(() => {
             :to="m.path"
             class="nav-i"
             :class="{ on: activePath === m.path }"
-            :title="m.title"
+            v-tip="rail ? m.title : undefined"
+            :aria-label="rail ? m.title : undefined"
             :aria-current="activePath === m.path ? 'page' : undefined"
           >
             <el-icon class="nav-ico"><component :is="m.icon" /></el-icon>
@@ -595,7 +606,7 @@ const initials = computed(() => {
   padding: 18px 22px 26px;
 }
 
-/* 窄屏：侧栏收成图标轨，靠 title 补语义 */
+/* 窄屏：侧栏收成图标轨，靠悬浮提示补语义（宽屏文字已可见，不加提示） */
 @media (max-width: 1080px) {
   .side {
     width: 56px;

@@ -64,7 +64,7 @@ const sparkArea = computed(() =>
         <el-icon :size="18"><component :is="icon" /></el-icon>
       </span>
       <p class="metric-label">{{ label }}</p>
-      <span v-if="live" class="live-dot" title="实时刷新中" aria-label="实时刷新中"></span>
+      <span v-if="live" class="live-dot" v-tip="'实时刷新中'" aria-label="实时刷新中"></span>
     </div>
     <div class="metric-value-row">
       <p class="metric-value mono">{{ value }}</p>

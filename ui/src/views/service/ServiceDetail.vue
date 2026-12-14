@@ -440,7 +440,7 @@ async function copyText(text: string, label: string) {
                   class="btn sm"
                   :class="{ pri: i === candidateIndex }"
                   type="button"
-                  :title="c.url"
+                  v-tip="c.url"
                   @click="candidateIndex = i"
                 >
                   {{ c.name }}<template v-if="c.envTag"> · {{ c.envTag }}</template>
