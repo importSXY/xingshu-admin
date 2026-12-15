@@ -1,5 +1,6 @@
 package com.xingshu.mcp.admin.system.controller;
 
+import com.xingshu.mcp.admin.auth.SecurityUtils;
 import com.xingshu.mcp.admin.common.PageResult;
 import com.xingshu.mcp.admin.common.Result;
 import com.xingshu.mcp.admin.system.service.UserService;
@@ -57,6 +58,15 @@ public class UserController {
         return Result.ok();
     }
 
+    /** admin 启用 / 禁用用户。 */
+    @PutMapping("/{id}/status")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<Void> updateStatus(@PathVariable("id") Long id,
+                                     @Validated @RequestBody UpdateStatusRequest request) {
+        userService.updateStatus(id, request.getStatus(), SecurityUtils.currentUser().userId());
+        return Result.ok();
+    }
+
     /** admin 调整用户角色（一期一人一角，传首个生效）。 */
     @PutMapping("/{id}/roles")
     @PreAuthorize("hasRole('ADMIN')")
@@ -70,6 +80,12 @@ public class UserController {
     public static class UpdateRolesRequest {
         @NotEmpty(message = "roles 不能为空")
         private List<String> roles;
+    }
+
+    @Data
+    public static class UpdateStatusRequest {
+        @NotBlank(message = "状态不能为空")
+        private String status;
     }
 
     @Data

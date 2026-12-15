@@ -22,5 +22,7 @@ public class LoginResponse {
         private Long id;
         private String email;
         private String name;
+        /** 是否设置了本地密码；外部身份源自动建档用户为 false */
+        private boolean hasPassword;
     }
 }

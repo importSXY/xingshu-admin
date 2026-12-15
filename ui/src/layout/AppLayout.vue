@@ -35,6 +35,8 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const app = useAppStore()
+/** 仅本地模式且当前账号设置了本地密码时，才展示修改密码入口 */
+const canChangePassword = computed(() => auth.mode === 'local' && auth.user?.hasPassword === true)
 
 type Role = 'admin' | 'developer' | 'viewer'
 
@@ -88,7 +90,8 @@ const sections: NavSection[] = [
     items: [
       { path: '/system/tenant', title: '租户与密钥', icon: Lock, roles: ['admin'] },
       { path: '/system/audit', title: '审计日志', icon: Monitor, roles: ['admin'] },
-      { path: '/system/user', title: '用户管理', icon: UserFilled, roles: ['admin'] }
+      { path: '/system/user', title: '用户管理', icon: UserFilled, roles: ['admin'] },
+      { path: '/system/auth', title: '登录与认证', icon: Lock, roles: ['admin'] }
     ]
   },
   {
@@ -121,6 +124,7 @@ const activePath = computed(() => {
   if (p.startsWith('/system/audit')) return '/system/audit'
   if (p.startsWith('/system/tenant')) return '/system/tenant'
   if (p.startsWith('/system/instance')) return '/system/instance'
+  if (p.startsWith('/system/auth')) return '/system/auth'
   return p
 })
 
@@ -259,8 +263,8 @@ const initials = computed(() => {
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item disabled>角色：{{ auth.roles.join(', ') || '--' }}</el-dropdown-item>
-              <el-dropdown-item v-if="auth.mode === 'local'" divided @click="pwdVisible = true">修改密码</el-dropdown-item>
-              <el-dropdown-item :divided="auth.mode !== 'local'" @click="onLogout">退出登录</el-dropdown-item>
+              <el-dropdown-item v-if="canChangePassword" divided @click="pwdVisible = true">修改密码</el-dropdown-item>
+              <el-dropdown-item :divided="!canChangePassword" @click="onLogout">退出登录</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -277,7 +281,7 @@ const initials = computed(() => {
     </div>
   </div>
 
-  <ChangePasswordDialog v-if="auth.mode === 'local'" v-model="pwdVisible" />
+  <ChangePasswordDialog v-if="canChangePassword" v-model="pwdVisible" />
 </template>
 
 <style scoped>

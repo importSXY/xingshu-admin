@@ -151,6 +151,34 @@ async function submitCreate() {
   }
 }
 
+/* ---- 禁用 / 启用用户 ---- */
+async function toggleStatus(row: UserInfo) {
+  const disabling = row.status !== 'DISABLED'
+  try {
+    await ElMessageBox.confirm(
+      disabling
+        ? `禁用「${row.name}」后，该用户将无法登录，已登录会话立即失效，确定吗？`
+        : `启用「${row.name}」后，该用户可恢复正常登录，确定吗？`,
+      disabling ? '禁用用户' : '启用用户',
+      {
+        type: disabling ? 'warning' : 'info',
+        confirmButtonText: disabling ? '确认禁用' : '确认启用',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+  const next = disabling ? 'DISABLED' : 'ACTIVE'
+  try {
+    await systemApi.updateUserStatus(row.id, next)
+    row.status = next
+    ElMessage.success(disabling ? `已禁用「${row.name}」` : `已启用「${row.name}」`)
+  } catch {
+    load()
+  }
+}
+
 /* ---- 重置密码（local 模式） ---- */
 async function resetPassword(row: UserInfo) {
   let value: string
@@ -231,7 +259,7 @@ async function resetPassword(row: UserInfo) {
             <th>角色</th>
             <th>状态</th>
             <th>最近登录</th>
-            <th v-if="isLocal">操作</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
@@ -256,17 +284,26 @@ async function resetPassword(row: UserInfo) {
               </span>
             </td>
             <td class="dim">{{ timeText(row.lastLoginAt) }}</td>
-            <td v-if="isLocal">
+            <td>
               <div class="row-act txt">
-                <button v-perm="'admin'" type="button" @click="resetPassword(row)">重置密码</button>
+                <button v-if="isLocal && row.hasPassword" v-perm="'admin'" type="button" @click="resetPassword(row)">重置密码</button>
+                <button
+                  v-if="row.id !== auth.user?.id"
+                  v-perm="'admin'"
+                  type="button"
+                  :class="{ danger: row.status !== 'DISABLED' }"
+                  @click="toggleStatus(row)"
+                >
+                  {{ row.status === 'DISABLED' ? '启用' : '禁用' }}
+                </button>
               </div>
             </td>
           </tr>
           <tr v-if="loading && !rows.length">
-            <td :colspan="isLocal ? 6 : 5"><div class="empty">正在读取用户列表…</div></td>
+            <td colspan="6"><div class="empty">正在读取用户列表…</div></td>
           </tr>
           <tr v-else-if="!paged.length">
-            <td :colspan="isLocal ? 6 : 5">
+            <td colspan="6">
               <div class="empty">
                 {{ loadError ? '读取失败' : '暂无用户' }}
               </div>

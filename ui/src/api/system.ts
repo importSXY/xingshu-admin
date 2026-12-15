@@ -4,6 +4,8 @@ import type {
   AuditLog,
   AuditQuery,
   GatewayInstance,
+  IdentityProviderPayload,
+  IdentityProviderView,
   InstanceProbeResult,
   PageResult,
   RoleCode,
@@ -36,6 +38,9 @@ export const systemApi = {
   users: (pageNo = 1, pageSize = 20) =>
     get<PageResult<UserInfo>>('/users', { pageNo, pageSize }),
   updateRole: (id: number, roles: string[]) => put<void>(`/users/${id}/roles`, { roles }),
+  /** admin 启用 / 禁用用户 */
+  updateUserStatus: (id: number, status: 'ACTIVE' | 'DISABLED') =>
+    put<void>(`/users/${id}/status`, { status }),
   /** admin 新建本地账号（local 模式） */
   createUser: (p: { username: string; name?: string; email: string; password: string; roles?: string[] }) =>
     post<number>('/users', p),
@@ -72,5 +77,16 @@ export const systemApi = {
   removeInstance: (id: number) => del<void>(`/gateway-instances/${id}`),
   /** 保存前探测：token 为空时后端取该实例已登记的令牌 */
   testInstance: (p: { baseUrl: string; internalToken?: string; id?: number }) =>
-    post<InstanceProbeResult>('/gateway-instances/test-connection', p)
+    post<InstanceProbeResult>('/gateway-instances/test-connection', p),
+
+  /* ---- 外部身份源（SSO / LDAP，CRUD /system/identity-providers） ---- */
+  identityProviders: () => get<IdentityProviderView[]>('/system/identity-providers'),
+  createIdentityProvider: (p: IdentityProviderPayload) =>
+    post<IdentityProviderView>('/system/identity-providers', p),
+  /** 敏感凭据 secret 留空表示沿用原值 */
+  updateIdentityProvider: (id: number, p: IdentityProviderPayload) =>
+    put<IdentityProviderView>(`/system/identity-providers/${id}`, p),
+  removeIdentityProvider: (id: number) => del<void>(`/system/identity-providers/${id}`),
+  enableIdentityProvider: (id: number, enabled: boolean) =>
+    post<IdentityProviderView>(`/system/identity-providers/${id}/enable`, { enabled })
 }

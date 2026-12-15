@@ -16,6 +16,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -45,6 +46,7 @@ public class UserService {
             item.status = u.getStatus();
             item.lastLoginAt = u.getLastLoginAt() == null ? null : u.getLastLoginAt().toString();
             item.roles = roleMap.getOrDefault(u.getId(), List.of());
+            item.hasPassword = StringUtils.hasText(u.getPasswordHash());
             return item;
         });
     }
@@ -95,7 +97,31 @@ public class UserService {
         if (user == null) {
             throw new BizException(ErrorCode.VALIDATION_ERROR, "用户不存在: " + userId);
         }
+        if (!StringUtils.hasText(user.getPasswordHash())) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "该用户通过外部身份源登录，未设置本地密码，无需重置");
+        }
         user.setPasswordHash(passwordEncoder.encode(newPassword));
+        userMapper.updateById(user);
+    }
+
+    /** admin 启用 / 禁用用户。 */
+    @Audited(action = "user.updateStatus", targetType = "user", targetId = "#userId")
+    public void updateStatus(Long userId, String status, Long operatorId) {
+        String next = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+        if (!"ACTIVE".equals(next) && !"DISABLED".equals(next)) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "用户状态只能是 ACTIVE 或 DISABLED");
+        }
+        User user = userMapper.selectById(userId);
+        if (user == null) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "用户不存在: " + userId);
+        }
+        if ("DISABLED".equals(next) && userId.equals(operatorId)) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "不能禁用当前登录账号");
+        }
+        if (next.equalsIgnoreCase(user.getStatus())) {
+            return;
+        }
+        user.setStatus(next);
         userMapper.updateById(user);
     }
 
@@ -109,5 +135,6 @@ public class UserService {
         public String status;
         public String lastLoginAt;
         public List<String> roles;
+        public boolean hasPassword;
     }
 }

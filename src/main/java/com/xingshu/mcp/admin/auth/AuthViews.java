@@ -4,6 +4,7 @@ import com.xingshu.mcp.admin.auth.dto.LoginResponse;
 import com.xingshu.mcp.admin.auth.dto.MeResponse;
 import com.xingshu.mcp.admin.system.entity.User;
 import com.xingshu.mcp.admin.system.service.UserRoleService;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
 
@@ -35,6 +36,7 @@ final class AuthViews {
         view.setId(user.getId());
         view.setEmail(user.getEmail());
         view.setName(user.getName());
+        view.setHasPassword(StringUtils.hasText(user.getPasswordHash()));
         return view;
     }
 

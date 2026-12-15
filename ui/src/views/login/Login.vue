@@ -1,17 +1,23 @@
 <script setup lang="ts">
 /**
- * 账号密码登录（AUTH_MODE=local）
- * none 模式直接进入控制台，不展示表单。
+ * 登录页：
+ * - 本地账号 / LDAP 身份源：账号密码表单（可按身份源切换）
+ * - OIDC 身份源：点击按钮整页跳转至 IdP 授权，回调后携带一次性 ticket 返回，
+ *   前端调用 exchange 换取平台 JWT 并回跳原目标页
+ * - none 模式直接进入控制台，不展示表单。
  */
-import { onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Lock, Moon, Sunny, User } from '@/components/icons'
+import { oauth2AuthorizeUrl, oidcAuthorizeUrl } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import { useTheme } from '@/composables/theme'
 import { consumeRedirectTarget } from '@/utils/auth'
 import BrandMark from '@/components/BrandMark.vue'
+import type { ProviderOption } from '@/types'
 
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 /* 登录页在 AppLayout 之外，此前拿不到主题切换；现在与主框架共用同一份状态 */
@@ -20,7 +26,13 @@ const { isDark, toggleTheme } = useTheme()
 const formRef = ref<FormInstance>()
 const loading = ref(false)
 const checking = ref(true)
-const form = reactive({ username: '', password: '' })
+const ssoLoading = ref<string | null>(null)
+const form = reactive({ username: '', password: '', providerKey: '' })
+
+const passwordProviders = computed(() => auth.providers.filter((p) => p.loginType === 'password'))
+const ssoProviders = computed(() => auth.providers.filter((p) => p.loginType === 'redirect'))
+const showPasswordForm = computed(() => auth.passwordLogin || passwordProviders.value.length > 0)
+const showProviderSelect = computed(() => passwordProviders.value.length > 0)
 
 const rules: FormRules = {
   username: [{ required: true, message: '请输入用户名或邮箱', trigger: 'blur' }],
@@ -28,8 +40,10 @@ const rules: FormRules = {
 }
 
 onMounted(async () => {
+  const ticket = typeof route.query.ticket === 'string' ? route.query.ticket : ''
+  const ssoError = typeof route.query.ssoError === 'string' ? route.query.ssoError : ''
   try {
-    // 登录页每次进入都重新确认模式，避免后端切换 AUTH_MODE 后前端状态过期
+    // 登录页每次进入都重新确认模式与可用身份源，避免后端配置变更后前端状态过期
     await auth.ensureConfig(true)
   } catch {
     ElMessage.error('无法获取登录方式，请确认管理服务已启动')
@@ -40,16 +54,35 @@ onMounted(async () => {
     router.replace(consumeRedirectTarget())
     return
   }
+  if (ticket) {
+    try {
+      await auth.exchangeOidc(ticket)
+      ElMessage.success('登录成功')
+      router.replace(consumeRedirectTarget())
+      return
+    } catch {
+      // 失败提示由 axios 的 BizError 统一弹出，清理 URL 后回落到登录表单
+    }
+    await router.replace({ path: route.path })
+  }
+  if (ssoError) {
+    ElMessage.error(ssoError)
+    await router.replace({ path: route.path })
+  }
+  if (!auth.passwordLogin && passwordProviders.value.length > 0) {
+    form.providerKey = String(passwordProviders.value[0].id)
+  }
   checking.value = false
 })
 
 async function onSubmit() {
-  if (!formRef.value) return
+  if (!formRef.value || !showPasswordForm.value) return
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
   loading.value = true
   try {
-    await auth.loginByPassword(form.username.trim(), form.password)
+    const providerId = form.providerKey ? Number(form.providerKey) : undefined
+    await auth.loginByPassword(form.username.trim(), form.password, providerId)
     ElMessage.success('登录成功')
     router.replace(consumeRedirectTarget())
   } catch {
@@ -57,6 +90,13 @@ async function onSubmit() {
   } finally {
     loading.value = false
   }
+}
+
+function onSsoClick(provider: ProviderOption) {
+  ssoLoading.value = provider.code
+  // 整页跳转 IdP 授权，回调后回到登录页携带 ticket；sessionStorage 中保留原跳转目标
+  window.location.href =
+    provider.type === 'OAUTH2' ? oauth2AuthorizeUrl(provider.code) : oidcAuthorizeUrl(provider.code)
 }
 </script>
 
@@ -84,7 +124,25 @@ async function onSubmit() {
         <p>MCP Service Registry &amp; Governance Console</p>
       </div>
 
-      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="onSubmit">
+      <el-form
+        v-if="showPasswordForm"
+        ref="formRef"
+        :model="form"
+        :rules="rules"
+        label-position="top"
+        @submit.prevent="onSubmit"
+      >
+        <el-form-item v-if="showProviderSelect" label="登录方式" prop="providerKey">
+          <el-select v-model="form.providerKey" size="large" class="provider-select" placeholder="选择身份源">
+            <el-option v-if="auth.passwordLogin" label="本地账号" value="" />
+            <el-option
+              v-for="p in passwordProviders"
+              :key="p.id"
+              :label="`${p.name}（${p.type}）`"
+              :value="String(p.id)"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="用户名" prop="username">
           <el-input v-model="form.username" size="large" placeholder="用户名或邮箱" :prefix-icon="User"
                     autocomplete="username" />
@@ -98,7 +156,26 @@ async function onSubmit() {
         </el-button>
       </el-form>
 
-      <p class="hint">首次部署请使用引导管理员账号登录，随后在「用户管理」中为团队成员开号。</p>
+      <template v-if="ssoProviders.length > 0">
+        <div v-if="showPasswordForm" class="divider"><span>或使用单点登录</span></div>
+        <div class="sso-list">
+          <el-button
+            v-for="provider in ssoProviders"
+            :key="provider.code"
+            size="large"
+            class="sso-btn"
+            :loading="ssoLoading === provider.code"
+            @click="onSsoClick(provider)"
+          >
+            {{ provider.name }}
+          </el-button>
+        </div>
+      </template>
+
+      <p v-if="showPasswordForm" class="hint">
+        首次部署请使用引导管理员账号登录，随后在「用户管理」中为团队成员开号。
+      </p>
+      <p v-else-if="ssoProviders.length === 0" class="hint">暂无可用的登录方式，请联系管理员在「登录与认证」中配置。</p>
     </el-card>
   </div>
 </template>
@@ -179,9 +256,39 @@ async function onSubmit() {
   color: var(--text-tertiary);
 }
 
+.provider-select {
+  width: 100%;
+}
+
 .submit {
   width: 100%;
   margin-top: var(--space-2);
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+.divider::before,
+.divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-default);
+}
+
+.sso-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.sso-btn {
+  width: 100%;
 }
 
 .hint {

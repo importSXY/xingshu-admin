@@ -1,8 +1,13 @@
 package com.xingshu.mcp.admin.auth;
 
 import com.xingshu.mcp.admin.auth.dto.AuthConfigResponse;
+import com.xingshu.mcp.admin.auth.dto.LoginRequest;
 import com.xingshu.mcp.admin.auth.dto.LoginResponse;
 import com.xingshu.mcp.admin.auth.dto.MeResponse;
+import com.xingshu.mcp.admin.auth.dto.ProviderOption;
+import com.xingshu.mcp.admin.auth.entity.IdentityProvider;
+import com.xingshu.mcp.admin.auth.identity.ExternalIdentity;
+import com.xingshu.mcp.admin.auth.identity.LdapConfig;
 import com.xingshu.mcp.admin.common.AppProperties;
 import com.xingshu.mcp.admin.common.BizException;
 import com.xingshu.mcp.admin.common.ErrorCode;
@@ -13,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -33,18 +39,56 @@ public class AuthService {
     private final UserRoleService userRoleService;
     private final JwtTokenProvider tokenProvider;
     private final JwtTokenBlacklist blacklist;
+    private final IdentityProviderRegistry providerRegistry;
+    private final IdentityProviderConfigSupport configSupport;
+    private final LdapAuthService ldapAuthService;
+    private final IdentityResolver identityResolver;
 
-    /** 登录方式下发（免登白名单）：前端据此渲染登录页。 */
+    /** 登录方式下发（免登白名单）：前端据此渲染登录页（本地表单 + 已启用的 SSO/LDAP 入口）。 */
     public AuthConfigResponse config() {
         AuthConfigResponse response = new AuthConfigResponse();
         response.setMode(authProperties.getMode().name().toLowerCase(Locale.ROOT));
         response.setEnvTag(appProperties.getEnvTag());
         response.setPasswordLogin(activeProvider().supportsPasswordLogin());
+        if (authProperties.getMode() != AuthMode.NONE) {
+            List<ProviderOption> options = new ArrayList<>();
+            for (IdentityProvider provider : providerRegistry.listEnabled()) {
+                ProviderOption option = new ProviderOption();
+                option.setId(provider.getId());
+                option.setCode(provider.getCode());
+                option.setName(provider.getName());
+                option.setType(provider.getType());
+                option.setLoginType(IdentityProviderType.OIDC.name().equalsIgnoreCase(provider.getType())
+                        || IdentityProviderType.OAUTH2.name().equalsIgnoreCase(provider.getType())
+                        ? "redirect" : "password");
+                options.add(option);
+            }
+            response.setProviders(options);
+        }
         return response;
     }
 
     public LoginResponse login(String username, String password) {
         return activeProvider().login(username, password);
+    }
+
+    /**
+     * 统一登录入口：不传 providerId 走当前模式的本地认证；
+     * 传入时按页面配置的身份源路由（LDAP 走 bind 校验，OIDC 需走授权码流程）。
+     */
+    public LoginResponse login(LoginRequest request) {
+        if (request.getProviderId() == null) {
+            return login(request.getUsername(), request.getPassword());
+        }
+        IdentityProvider provider = providerRegistry.findEnabledById(request.getProviderId())
+                .orElseThrow(() -> new BizException(ErrorCode.AUTH_PROVIDER_NOT_FOUND));
+        IdentityProviderType type = IdentityProviderType.parse(provider.getType());
+        if (type == IdentityProviderType.LDAP) {
+            LdapConfig cfg = configSupport.ldapConfig(provider);
+            ExternalIdentity ext = ldapAuthService.authenticate(cfg, request.getUsername(), request.getPassword());
+            return identityResolver.login(provider, ext, configSupport.ldapPolicy(cfg));
+        }
+        throw new BizException(ErrorCode.AUTH_MODE_UNSUPPORTED, "该身份源请通过页面的单点登录入口访问");
     }
 
     public void changePassword(Long userId, String oldPassword, String newPassword) {

@@ -17,6 +17,14 @@ public enum ErrorCode {
     LOGIN_FAILED(1006, "用户名或密码错误"),
     AUTH_MODE_UNSUPPORTED(1007, "当前认证模式不支持该操作"),
     PASSWORD_MISMATCH(1008, "原密码不正确"),
+    AUTH_PROVIDER_NOT_FOUND(1009, "身份源不存在或未启用"),
+    AUTH_EXTERNAL_LOGIN_FAILED(1010, "外部账号认证失败"),
+    AUTH_STATE_INVALID(1011, "SSO 会话状态无效或已过期，请重新发起登录"),
+    AUTH_TICKET_INVALID(1012, "登录凭证无效或已过期，请重新登录"),
+    AUTH_DOMAIN_NOT_ALLOWED(1013, "邮箱域名不在允许范围内"),
+    AUTH_PROVISION_DISABLED(1014, "账号未开通，请联系管理员"),
+    AUTH_PROVIDER_TEST_FAILED(1015, "身份源连接测试失败"),
+    AUTH_PROVIDER_DUPLICATE(1016, "身份源标识已存在"),
 
     // ---- 2xxx Nacos 交互 ----
     NACOS_ERROR(2000, "Nacos 交互失败"),

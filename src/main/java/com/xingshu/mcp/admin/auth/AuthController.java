@@ -46,10 +46,10 @@ public class AuthController {
         return Result.ok(authService.config());
     }
 
-    /** 免登白名单：账号密码登录（仅 local 模式）。 */
+    /** 免登白名单：账号密码登录（本地账号或指定 LDAP/AD 身份源）。 */
     @PostMapping("/auth/login")
     public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
-        return Result.ok(authService.login(request.getUsername(), request.getPassword()));
+        return Result.ok(authService.login(request));
     }
 
     /** 当前会话：{ user, roles }（前端路由守卫依赖角色）。 */

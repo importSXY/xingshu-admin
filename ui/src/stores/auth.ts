@@ -2,7 +2,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { authApi } from '@/api/auth'
-import type { LoginResult, RoleCode, UserInfo } from '@/types'
+import type { LoginResult, ProviderOption, RoleCode, UserInfo } from '@/types'
 import { clearToken, getToken, setToken, type AuthMode } from '@/utils/auth'
 
 /** 角色层级：admin > developer > viewer */
@@ -14,6 +14,8 @@ export const useAuthStore = defineStore('auth', () => {
   const roles = ref<RoleCode[]>([])
   const envTag = ref<'TEST' | 'PROD'>('TEST')
   const mode = ref<AuthMode>('local')
+  const passwordLogin = ref(true)
+  const providers = ref<ProviderOption[]>([])
   const configLoaded = ref(false)
 
   /** 免认证模式下后端放行，前端视为已登录 */
@@ -34,9 +36,14 @@ export const useAuthStore = defineStore('auth', () => {
     roles.value = data.roles?.length ? data.roles : data.user?.role ? [data.user.role] : ['viewer']
   }
 
-  /** 账号密码登录（local 模式） */
-  async function loginByPassword(username: string, password: string) {
-    applyLogin(await authApi.login(username, password))
+  /** 账号密码登录：providerId 为空走本地账号，传入则走对应 LDAP/AD 身份源 */
+  async function loginByPassword(username: string, password: string, providerId?: number) {
+    applyLogin(await authApi.login(username, password, providerId))
+  }
+
+  /** OIDC 回调 ticket 换取平台会话 */
+  async function exchangeOidc(ticket: string) {
+    applyLogin(await authApi.exchangeOidc(ticket))
   }
 
   /** 恢复会话：拉取当前用户 */
@@ -52,6 +59,8 @@ export const useAuthStore = defineStore('auth', () => {
     if (configLoaded.value && !force) return
     const cfg = await authApi.config()
     mode.value = cfg.mode
+    passwordLogin.value = cfg.passwordLogin !== false
+    providers.value = cfg.providers ?? []
     if (cfg.envTag) envTag.value = cfg.envTag
     configLoaded.value = true
   }
@@ -79,10 +88,13 @@ export const useAuthStore = defineStore('auth', () => {
     roles,
     envTag,
     mode,
+    passwordLogin,
+    providers,
     configLoaded,
     isLoggedIn,
     hasRole,
     loginByPassword,
+    exchangeOidc,
     fetchMe,
     ensureConfig,
     changePassword,

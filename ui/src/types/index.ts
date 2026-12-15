@@ -30,6 +30,8 @@ export interface UserInfo {
   roles?: RoleCode[]
   status?: string
   lastLoginAt?: string
+  /** 是否设置了本地密码；SSO 自动建档用户为 false，不展示重置密码入口 */
+  hasPassword?: boolean
 }
 
 export interface LoginResult {
@@ -37,6 +39,46 @@ export interface LoginResult {
   user: UserInfo
   roles: RoleCode[]
   expiresIn?: number
+}
+
+/** 外部身份源登录入口（/auth/config 下发） */
+export type IdentityProviderType = 'LDAP' | 'OIDC' | 'OAUTH2'
+
+export interface ProviderOption {
+  id: number
+  code: string
+  name: string
+  type: IdentityProviderType
+  /** password：账号密码表单选择该身份源；redirect：点击跳转 IdP 授权 */
+  loginType: 'password' | 'redirect'
+}
+
+/** 管理端身份源配置视图（敏感凭据仅回显掩码） */
+export interface IdentityProviderView {
+  id: number
+  code: string
+  name: string
+  type: IdentityProviderType
+  enabled: boolean
+  sortOrder: number
+  config: Record<string, unknown>
+  hasSecret: boolean
+  secretHint: string
+  createdBy?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface IdentityProviderPayload {
+  id?: number
+  code: string
+  name: string
+  type: IdentityProviderType
+  enabled?: boolean
+  sortOrder?: number
+  config: Record<string, unknown>
+  /** 敏感凭据明文：编辑时留空表示不修改 */
+  secret?: string
 }
 
 /* ===================== MCP 服务 / 工具 ===================== */

@@ -117,6 +117,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '网关实例', roles: ['admin'] }
       },
       {
+        path: 'system/auth',
+        name: 'AuthSettings',
+        component: () => import('@/views/system/AuthSettings.vue'),
+        meta: { title: '登录与认证', roles: ['admin'] }
+      },
+      {
         // 无角色限制：新人不分角色都会先卡在「怎么配」
         path: 'help',
         name: 'Help',

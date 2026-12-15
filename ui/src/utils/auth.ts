@@ -5,6 +5,7 @@
  */
 import axios from 'axios'
 import { API_BASE, APP_BASE } from '@/config'
+import type { ProviderOption } from '@/types'
 
 export const TOKEN_KEY = 'mcp_admin_token'
 export const REDIRECT_KEY = 'mcp_admin_redirect'
@@ -15,6 +16,8 @@ export interface AuthConfig {
   mode: AuthMode
   passwordLogin: boolean
   envTag?: 'TEST' | 'PROD'
+  /** 页面已启用的外部身份源（LDAP / OIDC） */
+  providers?: ProviderOption[]
 }
 
 let cachedAuthConfig: AuthConfig | null = null

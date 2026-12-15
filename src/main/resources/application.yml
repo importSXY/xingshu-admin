@@ -44,6 +44,10 @@ xingshu:
   # 认证模式：local（平台账号密码，默认）/ none（关闭认证，仅本地体验）
   auth:
     mode: ${AUTH_MODE:local}
+    # SSO 回调地址：平台对外基地址（拼接 /api/v1/auth/oidc/{code}/callback）；prod 建议显式注入
+    public-base-url: ${AUTH_PUBLIC_BASE_URL:}
+    # SSO 回调完成后的前端登录页地址；留空时按请求根路径 + /login 推导
+    login-page-url: ${AUTH_LOGIN_PAGE_URL:}
     # 引导管理员：local 模式首次启动自动创建，已存在同名账号则跳过
     bootstrap:
       enabled: ${BOOTSTRAP_ADMIN_ENABLED:true}

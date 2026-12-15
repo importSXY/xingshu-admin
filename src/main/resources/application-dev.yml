@@ -16,6 +16,9 @@ xingshu:
     # dev-only：明文 54 字节，仅用于本机登录，公网部署等于没有鉴权
     secret: ${JWT_SECRET:dev-only-insecure-jwt-secret-please-override-32bytes}
   auth:
+    # dev 前端经 Vite 5173 代理 /api 到本服务，SSO 回调需回到前端端口
+    public-base-url: ${AUTH_PUBLIC_BASE_URL:http://localhost:5173}
+    login-page-url: ${AUTH_LOGIN_PAGE_URL:http://localhost:5173/login}
     bootstrap:
       password: ${BOOTSTRAP_ADMIN_PASSWORD:admin123456}
   yapi:

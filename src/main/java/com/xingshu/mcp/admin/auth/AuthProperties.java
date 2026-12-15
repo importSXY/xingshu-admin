@@ -15,6 +15,12 @@ public class AuthProperties {
     /** 认证模式，默认本地账号密码登录。 */
     private AuthMode mode = AuthMode.LOCAL;
 
+    /** 平台对外访问基地址（用于拼接 OIDC redirect_uri），如 http://localhost:5173；留空时按请求地址推导。 */
+    private String publicBaseUrl;
+
+    /** SPA 登录页完整地址（OIDC 回调跳转目标），如 http://localhost:5173/login；留空时按请求根路径 + /login 推导。 */
+    private String loginPageUrl;
+
     /** 引导管理员：LOCAL 模式下首次启动自动创建，已存在同名账号则跳过。 */
     private Bootstrap bootstrap = new Bootstrap();
 

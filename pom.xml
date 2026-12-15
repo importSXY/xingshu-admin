@@ -45,6 +45,8 @@
         <maven.compiler.parameters>true</maven.compiler.parameters>
         <jjwt.version>0.12.6</jjwt.version>
         <mybatis-plus.version>3.5.9</mybatis-plus.version>
+        <!-- OIDC id_token 验签（JWKSet / RSASSA / ECDSA），Spring Security OAuth2 JOSE 的底层实现 -->
+        <nimbus-jose-jwt.version>9.8.1</nimbus-jose-jwt.version>
         <!-- Nacos 3.x 客户端：对接 Nacos 3 服务端的 MCP/A2A 注册发现与 gRPC 配置/命名服务 -->
         <nacos-client.version>3.3.1</nacos-client.version>
         <!-- MCP Java SDK 2.x：Modern MCP（无状态/异步/工具变更订阅），JSON 层传递依赖 Jackson 3（tools.jackson） -->
@@ -87,6 +89,13 @@
             <artifactId>jjwt-jackson</artifactId>
             <version>${jjwt.version}</version>
             <scope>runtime</scope>
+        </dependency>
+
+        <!-- OIDC id_token 验签（JWKS 公钥解析 + RS256/ES256 签名校验） -->
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+            <version>${nimbus-jose-jwt.version}</version>
         </dependency>
 
         <!-- MyBatis-Plus + MySQL -->
