@@ -65,7 +65,11 @@ const namingLoading = ref(false)
 async function searchNaming(keyword: string) {
   namingLoading.value = true
   try {
-    namingOptions.value = await serviceApi.namingServices(keyword)
+    // 按当前 group 查询候选：不传 group 时后端固定查 DEFAULT_GROUP，
+    // 非默认分组（如 TECH）的存量命名服务会被漏掉并误判成「新命名服务」
+    const group =
+      endpoint.value.type === 'REF' ? endpoint.value.groupName.trim() || undefined : undefined
+    namingOptions.value = await serviceApi.namingServices(keyword, group)
   } catch {
     namingOptions.value = []
   } finally {
@@ -89,12 +93,21 @@ watch(
   }
 )
 
-/** 服务名不在候选列表里 → 视为新建命名服务（首个实例注册时自动创建） */
+/**
+ * 服务名既不在候选列表里、当前也没有任何已存在实例 → 视为新建命名服务（首个实例注册时自动创建）。
+ * 不能只看候选列表：分页截断、group 不一致或列表加载失败时，已有命名服务会被误判为新服务，
+ * 进而强制要求重新填实例导致编辑时无法进入下一步。
+ */
 const isNewNamingService = computed(
   () =>
     endpoint.value.type === 'REF' &&
     !!endpoint.value.serviceName &&
-    !namingOptions.value.some((o) => o.serviceName === endpoint.value.serviceName)
+    existingInstances.value.length === 0 &&
+    !namingOptions.value.some(
+      (o) =>
+        o.serviceName === endpoint.value.serviceName &&
+        (!o.groupName || o.groupName === (endpoint.value.groupName || 'DEFAULT_GROUP'))
+    )
 )
 
 async function fetchExistingInstances() {
@@ -124,6 +137,12 @@ function onNamingChange(v: string) {
     endpoint.value.groupName = hit.groupName
   }
   fetchExistingInstances()
+}
+
+/** 切换 group 后同时刷新实例与命名服务候选，避免沿用旧分组的列表误判 */
+function onGroupChange() {
+  fetchExistingInstances()
+  searchNaming('')
 }
 
 function addInstance() {
@@ -183,10 +202,10 @@ const validInstances = computed(() =>
 
 /* 编辑态回填 */
 onMounted(async () => {
-  // 先等命名服务列表就绪，保证编辑态 isNewNamingService 判断准确
-  await searchNaming('')
   window.addEventListener('beforeunload', onBeforeUnload)
   if (!isEdit.value) {
+    // 新建：先等命名服务列表就绪，保证 isNewNamingService 判断准确
+    await searchNaming('')
     takeSnapshot()
     return
   }
@@ -222,7 +241,8 @@ onMounted(async () => {
         port: data.port ? Number(data.port) : 80
       }
     }
-    fetchExistingInstances()
+    // 回填后再按服务所在 group 拉候选与实例，避免拿 DEFAULT_GROUP 的候选列表做判断
+    await Promise.all([searchNaming(''), fetchExistingInstances()])
   } finally {
     loading.value = false
     // 回填完成后记录快照，作为「未保存」判断基线
@@ -286,7 +306,9 @@ const step2Valid = computed(() =>
     ? !!endpoint.value.serviceName &&
       !!endpoint.value.groupName &&
       !instanceRowsInvalid.value &&
-      (!isNewNamingService.value || validInstances.value.length > 0)
+      (!isNewNamingService.value ||
+        validInstances.value.length > 0 ||
+        existingInstances.value.length > 0)
     : !!endpoint.value.address && endpoint.value.port > 0
 )
 
@@ -514,7 +536,7 @@ const endpointSummary = computed(() =>
             <el-input v-model="endpoint.namespaceId" placeholder="public" class="mono-input" />
           </el-form-item>
           <el-form-item label="group">
-            <el-input v-model="endpoint.groupName" placeholder="DEFAULT_GROUP" class="mono-input" @change="fetchExistingInstances" />
+            <el-input v-model="endpoint.groupName" placeholder="DEFAULT_GROUP" class="mono-input" @change="onGroupChange" />
           </el-form-item>
           <el-form-item label="后端实例" :required="isNewNamingService">
             <div class="instance-editor" v-loading="instancesLoading">

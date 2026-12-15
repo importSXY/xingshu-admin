@@ -66,10 +66,11 @@ export const serviceApi = {
   /** 客户端接入信息：分组、端点、实例 URL、网关侧工具名 */
   connection: (name: string, opts?: RequestOptions) =>
     get<ServiceConnection>(`/mcp-services/${encodeURIComponent(name)}/connection`, undefined, opts),
-  /** REF 端点下拉：Nacos 命名服务候选 */
-  namingServices: (keyword?: string) =>
+  /** REF 端点下拉：Nacos 命名服务候选（按 group 过滤，缺省 DEFAULT_GROUP） */
+  namingServices: (keyword?: string, groupName?: string) =>
     get<Array<{ namespaceId: string; groupName: string; serviceName: string }>>('/mcp-services/naming-services', {
-      keyword
+      keyword,
+      groupName
     }),
   /** 查询命名服务当前实例（含健康状态） */
   namingInstances: (serviceName: string, groupName?: string) =>

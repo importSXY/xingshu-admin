@@ -71,6 +71,8 @@ public final class NacosMcpModels {
             private String namespaceId;
             private String groupName;
             private String serviceName;
+            /** 后端传输协议（http/https）：详情 backendEndpoints[].protocol 的来源，缺省时需回填 */
+            private String transportProtocol;
         }
     }
 

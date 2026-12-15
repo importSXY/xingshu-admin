@@ -38,19 +38,39 @@ public class EndpointSpecResolver {
         if (detail.getEndpointSpec() != null) {
             return detail.getEndpointSpec();
         }
+        String transportProtocol = transportProtocolOf(detail);
         RemoteServerConfig remote = detail.getRemoteServerConfig();
         if (remote != null && remote.getServiceRef() != null
                 && StringUtils.hasText(remote.getServiceRef().getServiceName())) {
+            String current = remote.getServiceRef().getTransportProtocol();
             return ref(remote.getServiceRef().getNamespaceId(),
                     remote.getServiceRef().getGroupName(),
-                    remote.getServiceRef().getServiceName());
+                    remote.getServiceRef().getServiceName(),
+                    StringUtils.hasText(current) ? current : transportProtocol);
         }
         ServiceBinding binding = bindingMapper.selectOne(Wrappers.<ServiceBinding>lambdaQuery()
                 .eq(ServiceBinding::getMcpServiceName, detail.getName()));
         if (binding != null && StringUtils.hasText(binding.getBackendServiceRef())) {
-            return ref(binding.getNamespace(), binding.getGroupName(), binding.getBackendServiceRef());
+            return ref(binding.getNamespace(), binding.getGroupName(), binding.getBackendServiceRef(),
+                    transportProtocol);
         }
         return null;
+    }
+
+    /**
+     * 后端传输协议：优先服务详情顶层 protocol（http/https），缺省或非传输协议时回退 http。
+     * 必须随 REF 端点声明一起回传，否则 Nacos 会用 endpointSpecification 覆盖 serviceRef 并置空
+     * transportProtocol，详情接口的 backendEndpoints[].protocol 随之变成 null。
+     */
+    private String transportProtocolOf(McpServerDetail detail) {
+        String protocol = detail.getProtocol();
+        if (StringUtils.hasText(protocol)) {
+            String p = protocol.trim().toLowerCase();
+            if ("http".equals(p) || "https".equals(p)) {
+                return p;
+            }
+        }
+        return "http";
     }
 
     /** 更新已存在服务时使用：非 stdio 服务必须能重建端点声明，否则 Nacos 会拒绝（400）。 */
@@ -65,13 +85,15 @@ public class EndpointSpecResolver {
         return spec;
     }
 
-    private EndpointSpecification ref(String namespaceId, String groupName, String serviceName) {
+    private EndpointSpecification ref(String namespaceId, String groupName, String serviceName,
+                                      String transportProtocol) {
         EndpointSpecification spec = new EndpointSpecification();
         spec.setType("REF");
         Map<String, String> data = new LinkedHashMap<>();
         data.put("namespaceId", StringUtils.hasText(namespaceId) ? namespaceId.trim() : defaultNamespace());
         data.put("groupName", StringUtils.hasText(groupName) ? groupName.trim() : "DEFAULT_GROUP");
         data.put("serviceName", serviceName.trim());
+        data.put("transportProtocol", transportProtocol);
         spec.setData(data);
         return spec;
     }
