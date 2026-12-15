@@ -17,7 +17,9 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       proxy: {
-        '/api': {
+        // 必须带尾部斜杠：字符串上下文按前缀匹配，写成 '/api' 会把 SPA 路由 /apidoc 也代理到后端，
+        // 刷新该页面就会直接看到后端的 1001 未登录 JSON，而不是 index.html。
+        '/api/': {
           target: env.VITE_PROXY_TARGET || 'http://localhost:8081',
           changeOrigin: true
         }
